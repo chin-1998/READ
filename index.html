@@ -13,7 +13,7 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Crect x='3' y='2.5' width='12' height='2.6' rx='1' fill='%239b1c1c' opacity='.45'/%3E%3Crect x='2' y='6.6' width='14' height='2.6' rx='1' fill='%239b1c1c' opacity='.72'/%3E%3Crect x='1' y='10.7' width='16' height='4.8' rx='1.2' fill='%239b1c1c'/%3E%3C/svg%3E" />
-  <title>Research Hub — Quản lý tài liệu khoa học (PWA v6.6.2)</title>
+  <title>Research Hub — Quản lý tài liệu khoa học (PWA v6.6.3)</title>
   <script>
     /* Chọn nền sáng/tối trước khi vẽ trang (tránh nháy màu). Chưa chọn → theo hệ điều hành. */
     (function () {
@@ -3294,7 +3294,7 @@
           <rect x="1" y="10.7" width="16" height="4.8" rx="1.2" fill="var(--accent-ink)"/>
         </svg>
         <strong>Research Hub</strong>
-        <span class="badge-phase">v6.6.2</span>
+        <span class="badge-phase">v6.6.3</span>
       </div>
 
       <!-- NÚT CHUYỂN KHO GỐC -->
@@ -5588,8 +5588,11 @@
         try { localStorage.setItem(this.PREF_KEY, on ? 'on' : 'off'); } catch {}
       },
 
+      _dbPromise: null,
+
       _open: function () {
-        return new Promise((resolve, reject) => {
+        if (this._dbPromise) return this._dbPromise;
+        this._dbPromise = new Promise((resolve, reject) => {
           if (typeof indexedDB === 'undefined') {
             reject(new Error('IndexedDB không khả dụng'));
             return;
@@ -5597,24 +5600,20 @@
           const req = indexedDB.open(this.DB_NAME, this.DB_VER);
           req.onupgradeneeded = () => {
             const db = req.result;
-            if (!db.objectStoreNames.contains(this.SNAP_STORE)) {
-              db.createObjectStore(this.SNAP_STORE, { keyPath: 'wsKey' });
-            }
-            if (!db.objectStoreNames.contains(this.NOTE_STORE)) {
-              db.createObjectStore(this.NOTE_STORE, { keyPath: 'key' });
-            }
-            if (!db.objectStoreNames.contains(this.DRAFT_STORE)) {
-              db.createObjectStore(this.DRAFT_STORE, { keyPath: 'key' });
-            }
+            if (!db.objectStoreNames.contains(this.SNAP_STORE)) db.createObjectStore(this.SNAP_STORE, { keyPath: 'wsKey' });
+            if (!db.objectStoreNames.contains(this.NOTE_STORE)) db.createObjectStore(this.NOTE_STORE, { keyPath: 'key' });
+            if (!db.objectStoreNames.contains(this.DRAFT_STORE)) db.createObjectStore(this.DRAFT_STORE, { keyPath: 'key' });
           };
           req.onblocked = () => reject(new Error('IndexedDB đang bị một tab khác giữ — đóng các tab Research Hub khác rồi thử lại'));
           req.onsuccess = () => {
             const db = req.result;
-            db.onversionchange = () => db.close();   // nhường cho bản app mới nâng cấp cấu trúc / xóa bộ đệm
+            db.onversionchange = () => { db.close(); this._dbPromise = null; };
+            db.onclose = () => { this._dbPromise = null; };
             resolve(db);
           };
           req.onerror = () => reject(req.error);
-        });
+        }).catch((err) => { this._dbPromise = null; throw err; });
+        return this._dbPromise;
       },
 
       saveSnapshot: async function (wsKey, meta) {
@@ -5715,8 +5714,14 @@
             tx.onerror = () => reject(tx.error);
             tx.onabort = () => reject(tx.error);
           });
-        } finally {
-          db.close();
+        } catch (err) {
+          // Kết nối dùng chung đã bị đóng (tab khác nâng cấp/xóa CSDL) → mở lại một lần rồi thử lại
+          if (err && err.name === 'InvalidStateError' && !this._retrying) {
+            this._dbPromise = null;
+            this._retrying = true;
+            try { return await this._tx(stores, mode, fn); } finally { this._retrying = false; }
+          }
+          throw err;
         }
       },
 
@@ -5823,17 +5828,26 @@
         return typeof window.showDirectoryPicker === 'function';
       },
 
+      _idbPromise: null,
+
       _openIDB: function () {
-        return new Promise((resolve, reject) => {
+        if (this._idbPromise) return this._idbPromise;
+        this._idbPromise = new Promise((resolve, reject) => {
           const req = indexedDB.open(this.IDB_NAME, 1);
           req.onupgradeneeded = () => {
             if (!req.result.objectStoreNames.contains(this.IDB_STORE)) {
               req.result.createObjectStore(this.IDB_STORE);
             }
           };
-          req.onsuccess = () => resolve(req.result);
+          req.onsuccess = () => {
+            const db = req.result;
+            db.onversionchange = () => { db.close(); this._idbPromise = null; };
+            db.onclose = () => { this._idbPromise = null; };
+            resolve(db);
+          };
           req.onerror = () => reject(req.error);
-        });
+        }).catch((err) => { this._idbPromise = null; throw err; });
+        return this._idbPromise;
       },
 
       _idbGet: async function (key) {
@@ -6488,6 +6502,10 @@
       /** v6.6: Lưu ảnh đồ thị/minh họa vào figures/[paperId]/ (chỉ cho phép PNG/JPG/WEBP) */
       saveFigureImage: async function (paperId, fileOrBlob) {
         if (!this.rootHandle) throw new Error('Chưa kết nối kho.');
+        const MAX_BYTES = 10 * 1024 * 1024;
+        if (fileOrBlob && fileOrBlob.size > MAX_BYTES) {
+          throw new Error('Ảnh quá lớn (tối đa 10 MB). Hãy cắt gọn trước khi dán.');
+        }
         const SAFE_IMG = {
           'image/png': 'png',
           'image/jpeg': 'jpg',
@@ -6500,6 +6518,27 @@
         }
         if (!ext) throw new Error('Chỉ hỗ trợ ảnh PNG, JPG hoặc WEBP.');
 
+        // v6.6.3: Thu gọn ảnh Retina quá rộng (> 2000 px) để giảm dung lượng Drive & RAM xem trước trên iPad
+        let outBlob = fileOrBlob;
+        try {
+          if (typeof createImageBitmap === 'function' && fileOrBlob.size > 400 * 1024) {
+            const bmp = await createImageBitmap(fileOrBlob);
+            const maxW = 2000;
+            if (bmp.width > maxW) {
+              const scale = maxW / bmp.width;
+              const c = document.createElement('canvas');
+              c.width = maxW;
+              c.height = Math.max(1, Math.round(bmp.height * scale));
+              c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+              const mime = ext === 'png' ? 'image/png' : (ext === 'webp' ? 'image/webp' : 'image/jpeg');
+              const resized = await new Promise(res => c.toBlob(res, mime, 0.88));
+              // Safari chưa mã hóa được WEBP (trả về PNG) → chỉ nhận khi đúng định dạng đã chọn
+              if (resized && resized.type === mime && resized.size < fileOrBlob.size) outBlob = resized;
+            }
+            bmp.close();
+          }
+        } catch {}
+
         const figuresDir = await this.rootHandle.getDirectoryHandle('figures', { create: true });
         const paperFigDir = await figuresDir.getDirectoryHandle(paperId, { create: true });
         const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '_').slice(0, 15);
@@ -6507,7 +6546,7 @@
         const fileName = `fig_${stamp}_${rand}.${ext}`;
         const fh = await paperFigDir.getFileHandle(fileName, { create: true });
         const w = await fh.createWritable();
-        await w.write(fileOrBlob);
+        await w.write(outBlob);
         await w.close();
         await this.appendSyncLog('ADD_FIGURE', `${paperId}/${fileName}`);
         return `figures/${paperId}/${fileName}`;
@@ -8406,13 +8445,20 @@
         try {
           for (const p of pages) {
             if (session !== this._session || this._searchQuery !== q) return null;
-            if (!p.page) p.page = await doc.getPage(p.num);
-            if (!p.textContent) p.textContent = await p.page.getTextContent();
-            if (session !== this._session || this._searchQuery !== q) return null;
-            const items = (p.textContent && p.textContent.items) || [];
-            for (let i = 0; i < items.length; i++) {
-              const str = items[i] && items[i].str;
-              if (str && str.toLowerCase().includes(ql)) {
+            // v6.6.3: Chỉ giữ mảng chuỗi nhẹ thay vì giữ PDFPageProxy + textContent của mọi trang trong RAM
+            if (!p.searchStrs) {
+              const tempPage = p.page || await doc.getPage(p.num);
+              if (session !== this._session || this._searchQuery !== q) return null;
+              const tc = await tempPage.getTextContent();
+              if (session !== this._session || this._searchQuery !== q) return null;
+              p.searchStrs = ((tc && tc.items) || []).map(it => (it && it.str) || '');
+              if (!p.canvas && !p.page) {
+                try { tempPage.cleanup(); } catch {}
+              }
+            }
+            const strs = p.searchStrs;
+            for (let i = 0; i < strs.length; i++) {
+              if (strs[i] && strs[i].toLowerCase().includes(ql)) {
                 this._searchMatches.push({ pageNum: p.num, itemIdx: i });
               }
             }
@@ -8824,18 +8870,23 @@
           document.getElementById('conflictBanner').classList.add('hidden');
         });
 
-        // Bộ lọc
+        // Bộ lọc (v6.6.3: debounce để tránh vẽ lại toàn bộ bảng & sidebar ở mỗi phím gõ)
+        let filterTimer = null;
+        const scheduleFilterRender = (ms) => {
+          clearTimeout(filterTimer);
+          filterTimer = setTimeout(() => this.renderAll(), ms);
+        };
         document.getElementById('searchInput').addEventListener('input', (e) => {
           this.state.filters.search = e.target.value.trim().toLowerCase();
-          this.renderAll();
+          scheduleFilterRender(150);
         });
         document.getElementById('yearFrom').addEventListener('input', (e) => {
           this.state.filters.yearFrom = e.target.value ? Number(e.target.value) : null;
-          this.renderAll();
+          scheduleFilterRender(200);
         });
         document.getElementById('yearTo').addEventListener('input', (e) => {
           this.state.filters.yearTo = e.target.value ? Number(e.target.value) : null;
-          this.renderAll();
+          scheduleFilterRender(200);
         });
         document.getElementById('sortSelect').addEventListener('change', (e) => {
           this.state.filters.sortBy = e.target.value;
