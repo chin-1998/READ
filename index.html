@@ -13,7 +13,7 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Crect x='3' y='2.5' width='12' height='2.6' rx='1' fill='%239b1c1c' opacity='.45'/%3E%3Crect x='2' y='6.6' width='14' height='2.6' rx='1' fill='%239b1c1c' opacity='.72'/%3E%3Crect x='1' y='10.7' width='16' height='4.8' rx='1.2' fill='%239b1c1c'/%3E%3C/svg%3E" />
-  <title>Research Hub — Quản lý tài liệu khoa học (PWA v6.5.1)</title>
+  <title>Research Hub — Quản lý tài liệu khoa học (PWA v6.6.1)</title>
   <script>
     /* Chọn nền sáng/tối trước khi vẽ trang (tránh nháy màu). Chưa chọn → theo hệ điều hành. */
     (function () {
@@ -2756,6 +2756,56 @@
       -webkit-overflow-scrolling: touch;
     }
 
+    /* v6.5.2: trình đọc PDF.js (iPad / điện thoại) */
+    .pdfjs-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      -webkit-overflow-scrolling: touch;
+      overscroll-behavior: contain;
+      padding: 12px 0 48px;
+      outline: none;
+    }
+    .pdfjs-pages {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      padding: 0 12px;
+    }
+    .pdfjs-pages.zoomed {
+      align-items: flex-start;
+      width: max-content;
+    }
+    .pdfjs-page {
+      flex: none;
+      position: relative;
+      background: #ffffff;
+      box-shadow: var(--shadow-pop);
+    }
+    .pdfjs-page canvas {
+      display: block;
+    }
+    .pdfjs-page.failed {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #5b6472;
+      font-size: 13px;
+    }
+    .pdfjs-pageind {
+      position: absolute;
+      right: 12px;
+      bottom: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(18, 24, 33, 0.72);
+      color: #ffffff;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      pointer-events: none;
+    }
+
     .reader-img {
       max-width: 100%;
       height: auto;
@@ -2940,6 +2990,209 @@
         font-size: 16px;
       }
     }
+
+    /* ==========================================================================
+     * v6.6 — TextLayer + Tìm chữ PDF.js, Nhảy trang [p.N], Ảnh figures/, Xuất BibTeX/RIS
+     * ========================================================================== */
+    .pdfjs-page {
+      position: relative;
+      overflow: hidden;
+    }
+
+    .pdfjs-text-layer {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      line-height: 1;
+      text-size-adjust: none;
+      forced-color-adjust: none;
+      transform-origin: 0 0;
+      z-index: 2;
+    }
+
+    .pdfjs-text-layer span {
+      position: absolute;
+      white-space: pre;
+      color: transparent;
+      cursor: text;
+      transform-origin: 0% 0%;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    .pdfjs-text-layer span::selection {
+      background: rgba(47, 111, 214, 0.30);
+      color: transparent;
+    }
+
+    .pdfjs-text-layer span.pdfjs-hit {
+      background: rgba(245, 158, 11, 0.36);
+      border-radius: 2px;
+    }
+
+    .pdfjs-text-layer span.pdfjs-hit-cur {
+      background: rgba(155, 28, 28, 0.42);
+      box-shadow: 0 0 0 1.5px rgba(155, 28, 28, 0.75);
+      border-radius: 2px;
+    }
+
+    .pdfjs-page.page-flash {
+      box-shadow: 0 0 0 3px var(--accent-ink), 0 4px 16px rgba(18, 24, 33, 0.18);
+    }
+
+    .pdfjs-pageind {
+      cursor: pointer;
+      pointer-events: auto;
+    }
+
+    .reader-find-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      background: var(--surface-2);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+
+    .reader-find-bar input {
+      flex: 1;
+      min-width: 140px;
+      height: 30px;
+      padding: 0 9px;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--r);
+      background: var(--surface);
+      font-size: 13px;
+    }
+
+    .reader-find-bar input:focus {
+      outline: none;
+      border-color: var(--accent-ink);
+      box-shadow: 0 0 0 2px var(--accent-soft);
+    }
+
+    .reader-find-count {
+      font-size: 12px;
+      color: var(--text-3);
+      min-width: 44px;
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .md-page-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      font-family: var(--font-sans);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.2;
+      padding: 1px 6px;
+      margin: 0 1px;
+      border-radius: 99px;
+      border: 1px solid var(--info-line);
+      background: var(--info-soft);
+      color: var(--info);
+      cursor: pointer;
+      vertical-align: baseline;
+    }
+
+    .md-page-link:hover {
+      background: var(--accent-soft);
+      border-color: var(--accent-line);
+      color: var(--accent-ink);
+    }
+
+    .param-ev-wrap {
+      grid-area: ev;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .param-ev-wrap .pe {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .note-fig {
+      margin: 12px 0;
+      padding: 8px;
+      border: 1px solid var(--border);
+      border-radius: var(--r);
+      background: var(--surface-2);
+      text-align: center;
+    }
+
+    .note-fig-img {
+      max-width: 100%;
+      max-height: 360px;
+      height: auto;
+      border-radius: var(--r-sm);
+      cursor: zoom-in;
+      background: #ffffff;
+    }
+
+    .note-fig figcaption {
+      font-family: var(--font-sans);
+      font-size: 12px;
+      color: var(--text-3);
+      margin-top: 6px;
+    }
+
+    .note-fig-err {
+      font-family: var(--font-sans);
+      font-size: 12px;
+      color: var(--warn);
+      padding: 8px;
+    }
+
+    .list-export-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    /* v6.6.1: lớp chữ của trang nằm trong khung cuộn riêng → không che nhãn "Trang x / y" hay phần giao diện khác */
+    .pdfjs-scroll {
+      position: relative;
+      z-index: 0;
+    }
+    .pdfjs-pageind {
+      z-index: 1;
+    }
+    .md-page-link {
+      position: relative;
+    }
+
+    @media (pointer: coarse) {
+      .reader-find-bar input {
+        height: 38px;
+        font-size: 16px;
+      }
+      .md-page-link {
+        padding: 3px 9px;
+        font-size: 12.5px;
+      }
+      /* v6.6.1: vùng chạm 40 px — nút trong thanh tìm to hẳn; nhãn p.N giữ nhỏ trong dòng chữ nhưng vùng bấm 44 px */
+      .reader-find-bar .btn,
+      .reader-find-bar .btn-icon {
+        min-width: 40px;
+        min-height: 40px;
+      }
+      .md-page-link::after {
+        content: '';
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: max(100%, 44px);
+        height: 44px;
+        transform: translate(-50%, -50%);
+      }
+    }
   </style>
 </head>
 <body>
@@ -2997,7 +3250,7 @@
           <rect x="1" y="10.7" width="16" height="4.8" rx="1.2" fill="var(--accent-ink)"/>
         </svg>
         <strong>Research Hub</strong>
-        <span class="badge-phase">v6.5.1</span>
+        <span class="badge-phase">v6.6.1</span>
       </div>
 
       <!-- NÚT CHUYỂN KHO GỐC -->
@@ -3188,6 +3441,14 @@
           <button type="button" id="btnCopyMatrix" class="btn btn-outline btn-sm" title="Chép bảng đang xem để dán vào Word hoặc Excel"><svg class="ic"><use href="#i-copy"/></svg>Chép bảng</button>
           <button type="button" id="btnExportCsv" class="btn btn-ghost btn-sm" title="Tải file CSV (UTF-8)"><svg class="ic"><use href="#i-download"/></svg><span class="btn-label-wide">CSV</span></button>
         </div>
+        <div class="list-export-group" id="listExportWrap">
+          <button type="button" id="btnExportBib" class="btn btn-ghost btn-sm" title="Xuất danh sách đang hiển thị ra file BibTeX (.bib)">
+            <svg class="ic"><use href="#i-download"/></svg><span>.bib</span>
+          </button>
+          <button type="button" id="btnExportRis" class="btn btn-ghost btn-sm" title="Xuất danh sách đang hiển thị ra file RIS (.ris)">
+            <svg class="ic"><use href="#i-download"/></svg><span>.ris</span>
+          </button>
+        </div>
         <div class="list-sort" id="listSortWrap">
           <label for="sortSelect">Sắp xếp</label>
           <select id="sortSelect">
@@ -3220,6 +3481,8 @@
           <select id="bulkFolderSelect" aria-label="Thư mục đích"></select>
           <button id="btnBulkAssignFolder" class="btn btn-primary btn-sm">Gán vào thư mục</button>
           <button id="btnBulkRemoveFolder" class="btn btn-outline btn-sm">Gỡ khỏi thư mục</button>
+          <button id="btnBulkExportBib" class="btn btn-outline btn-sm" title="Xuất các bài đã chọn ra BibTeX">.bib</button>
+          <button id="btnBulkExportRis" class="btn btn-outline btn-sm" title="Xuất các bài đã chọn ra RIS">.ris</button>
           <button id="btnBulkClear" class="btn btn-ghost btn-sm">Bỏ chọn</button>
         </div>
       </div>
@@ -3254,10 +3517,13 @@
           <span id="readerTitle" class="reader-title"></span>
         </div>
         <div class="reader-actions">
+          <button type="button" id="btnReaderFind" class="btn-icon hidden" title="Tìm chữ trong PDF (Ctrl+F)" aria-label="Tìm chữ trong PDF">
+            <svg class="ic"><use href="#i-search"/></svg>
+          </button>
           <div id="readerZoomGroup" class="reader-zoom-group hidden">
-            <button type="button" id="btnReaderZoomOut" class="btn-icon" title="Thu nhỏ" aria-label="Thu nhỏ ảnh">−</button>
+            <button type="button" id="btnReaderZoomOut" class="btn-icon" title="Thu nhỏ" aria-label="Thu nhỏ">−</button>
             <span id="readerZoomVal" class="reader-zoom-val">100%</span>
-            <button type="button" id="btnReaderZoomIn" class="btn-icon" title="Phóng to" aria-label="Phóng to ảnh">+</button>
+            <button type="button" id="btnReaderZoomIn" class="btn-icon" title="Phóng to" aria-label="Phóng to">+</button>
             <button type="button" id="btnReaderZoomReset" class="btn btn-ghost btn-sm" title="Khớp khung">Vừa</button>
           </div>
           <button type="button" id="btnReaderToggleFull" class="btn btn-ghost btn-sm btn-reader-full-only" title="Đọc toàn màn hình / Chia đôi">Toàn màn hình</button>
@@ -3271,6 +3537,13 @@
             <svg class="ic"><use href="#i-x"/></svg>
           </button>
         </div>
+      </div>
+      <div id="readerFindBar" class="reader-find-bar hidden">
+        <input type="search" id="inpReaderFind" placeholder="Tìm từ khóa trong PDF…" aria-label="Tìm từ khóa trong PDF" autocomplete="off" />
+        <span id="readerFindCount" class="reader-find-count"></span>
+        <button type="button" id="btnReaderFindPrev" class="btn btn-outline btn-sm" title="Kết quả trước" aria-label="Kết quả trước">↑</button>
+        <button type="button" id="btnReaderFindNext" class="btn btn-outline btn-sm" title="Kết quả tiếp" aria-label="Kết quả tiếp">↓</button>
+        <button type="button" id="btnReaderFindClose" class="btn-icon" title="Đóng thanh tìm" aria-label="Đóng thanh tìm"><svg class="ic"><use href="#i-x"/></svg></button>
       </div>
       <div id="readerStage" class="reader-stage"></div>
       <div id="readerIpadBar" class="reader-ipad-bar hidden">
@@ -3965,6 +4238,123 @@
         ].join('\n');
       },
 
+      // v6.6.1: thoát theo LaTeX (\ $ ~ ^ cũng an toàn) và đổi chỉ số/ký hiệu Unicode hay gặp để pdflatex không báo lỗi
+      _BIB_SUB: { '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4', '₅': '5', '₆': '6', '₇': '7', '₈': '8', '₉': '9', '₊': '+', '₋': '-', 'ₓ': 'x' },
+      _BIB_SUP: { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '⁺': '+', '⁻': '-' },
+      _BIB_SYM: {
+        'α': '\\alpha', 'β': '\\beta', 'γ': '\\gamma', 'δ': '\\delta', 'ε': '\\varepsilon', 'θ': '\\theta', 'κ': '\\kappa',
+        'λ': '\\lambda', 'μ': '\\mu', 'µ': '\\mu', 'ν': '\\nu', 'π': '\\pi', 'ρ': '\\rho', 'σ': '\\sigma', 'τ': '\\tau',
+        'φ': '\\phi', 'χ': '\\chi', 'ψ': '\\psi', 'ω': '\\omega', 'Γ': '\\Gamma', 'Δ': '\\Delta', 'Θ': '\\Theta',
+        'Λ': '\\Lambda', 'Π': '\\Pi', 'Σ': '\\Sigma', 'Φ': '\\Phi', 'Ψ': '\\Psi', 'Ω': '\\Omega',
+        '±': '\\pm', '×': '\\times', '·': '\\cdot', '≈': '\\approx', '≤': '\\leq', '≥': '\\geq', '→': '\\rightarrow', '∼': '\\sim'
+      },
+
+      _bibEscape: function (str) {
+        const BS = '\u0000BS\u0000';
+        let s = String(str || '').replace(/\s+/g, ' ').trim()
+          .replace(/\\/g, BS)
+          .replace(/([{}%&#_$])/g, '\\$1')
+          .replace(/~/g, '\\textasciitilde{}')
+          .replace(/\^/g, '\\textasciicircum{}');
+        s = s.split(BS).join('\\textbackslash{}');
+        s = s.replace(/[₀-₉₊₋ₓ]+/g, m => '\\textsubscript{' + [...m].map(c => this._BIB_SUB[c]).join('') + '}');
+        s = s.replace(/[⁰¹²³⁴-⁹⁺⁻]+/g, m => '\\textsuperscript{' + [...m].map(c => this._BIB_SUP[c]).join('') + '}');
+        s = s.replace(/[αβγδεθκλμµνπρστφχψωΓΔΘΛΠΣΦΨΩ±×·≈≤≥→∼]/g, c => '{\\ensuremath{' + this._BIB_SYM[c] + '}}');
+        s = s.replace(/°/g, '\\textdegree{}').replace(/—/g, '---').replace(/–/g, '--');
+        return s;
+      },
+
+      // DOI/ISBN: không thoát (giữ đúng để tạo liên kết) nhưng bỏ ký tự có thể phá cấu trúc .bib
+      _bibId: function (str) {
+        return String(str || '').replace(/[{}\\"%\s]/g, '');
+      },
+
+      _bibKey: function (meta) {
+        const raw = (meta && meta.id) || this.generatePaperId(meta && meta.year, meta && meta.authors, meta && meta.title);
+        const clean = this.toAsciiSlug(raw).replace(/\s+/g, '_').replace(/[^A-Za-z0-9_:-]/g, '');
+        return clean || 'ref_item';
+      },
+
+      formatBibTeX: function (meta) {
+        const dt = this.getDocType(meta);
+        const entryType = dt === 'chapter' ? 'incollection' : (dt === 'book' ? 'book' : (dt === 'poster' ? 'misc' : 'article'));
+        const key = this._bibKey(meta);
+        const fields = [];
+        const add = (k, v, rawBrace) => {
+          const val = String(v || '').trim();
+          if (!val) return;
+          fields.push(`  ${k} = {${rawBrace ? val : this._bibEscape(val)}}`);
+        };
+
+        add('title', `{${this._bibEscape(meta.title || '')}}`, true);
+        if (Array.isArray(meta.authors) && meta.authors.length > 0) {
+          add('author', meta.authors.map(a => this._bibEscape(a)).filter(Boolean).join(' and '), true);
+        }
+        if (meta.year) fields.push(`  year = {${Number(meta.year)}}`);
+
+        if (dt === 'article') {
+          add('journal', meta.journal);
+        } else if (dt === 'chapter') {
+          add('booktitle', meta.book_title || meta.journal);
+          add('publisher', meta.publisher);
+          add('pages', meta.pages);
+        } else if (dt === 'book') {
+          add('publisher', meta.publisher || meta.journal);
+          add('edition', meta.edition);
+        } else if (dt === 'poster') {
+          const where = [meta.venue || meta.journal || '', meta.location || ''].filter(Boolean).join(', ');
+          add('howpublished', where ? `Poster presentation, ${where}` : 'Poster presentation');
+        }
+        add('doi', this._bibId(meta.doi), true);
+        add('isbn', this._bibId(meta.isbn), true);
+        if (Array.isArray(meta.tags) && meta.tags.length > 0) {
+          add('keywords', meta.tags.join(', '));
+        }
+        return `@${entryType}{${key},\n${fields.join(',\n')}\n}`;
+      },
+
+      formatRIS: function (meta) {
+        const dt = this.getDocType(meta);
+        const ty = dt === 'chapter' ? 'CHAP' : (dt === 'book' ? 'BOOK' : (dt === 'poster' ? 'CONF' : 'JOUR'));
+        const lines = [`TY  - ${ty}`];
+        const add = (tag, val) => {
+          const s = String(val || '').replace(/[\r\n]+/g, ' ').trim();
+          if (s) lines.push(`${tag}  - ${s}`);
+        };
+        add('ID', meta.id);
+        add('TI', meta.title);
+        (meta.authors || []).forEach(a => add('AU', a));
+        if (meta.year) add('PY', String(meta.year));
+        if (dt === 'article') {
+          add('JO', meta.journal);
+        } else if (dt === 'chapter') {
+          add('T2', meta.book_title || meta.journal);
+          add('PB', meta.publisher);
+          if (meta.pages) {
+            const pm = String(meta.pages).match(/(\d+)\s*[-–—]\s*(\d+)/);
+            if (pm) { add('SP', pm[1]); add('EP', pm[2]); }
+            else add('SP', meta.pages);
+          }
+        } else if (dt === 'book') {
+          add('PB', meta.publisher || meta.journal);
+          add('ET', meta.edition);
+        } else if (dt === 'poster') {
+          add('T2', meta.venue || meta.journal);
+          add('CY', meta.location);
+          add('M3', 'Poster presentation');
+        }
+        add('DO', meta.doi);
+        add('SN', meta.isbn);
+        (meta.tags || []).forEach(t => add('KW', t));
+        lines.push('ER  - ');
+        return lines.join('\r\n');
+      },
+
+      extractFirstPageNum: function (text) {
+        const m = String(text || '').match(/(?:^|[\s([,;])(?:p\.|pp\.|tr\.|trang)\s*(\d{1,4})(?!\d)/i);
+        return m ? Number(m[1]) : null;
+      },
+
       formatCitationUnicode: function (meta) {
         const dt = this.getDocType(meta);
         const authors = (meta.authors && meta.authors.length > 0)
@@ -4180,6 +4570,15 @@
           s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
           s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
           s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+          // Nhảy trang PDF trong ghi chú: [p.5], (p. 5), p.5, pp.12, tr.5 — v6.6.1: không bắt giữa từ (Step.3, Exp.2) và trong `code`
+          s = s.split(/(<code>[\s\S]*?<\/code>)/).map((part, idx) => idx % 2 ? part : part.replace(
+            /(?<![\p{L}\p{N}_])(\[?)(pp?\.|tr\.)\s*(\d{1,4})(?!\d)(\]?)/giu,
+            (m, ob, pre, num, cb) => {
+              const n = Number(num);
+              if (!n || n < 1) return m;
+              const label = pre.toLowerCase() + n;
+              return `<button type="button" class="md-page-link" data-jump-page="${n}" title="Nhảy tới trang ${n} trong PDF">${label}</button>`;
+            })).join('');
           return s;
         };
 
@@ -4220,6 +4619,16 @@
             } else {
               closeTable();
             }
+          }
+
+          const figMatch = trimmed.match(/^!\[([^\]]*)\]\((figures\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\.(?:png|jpe?g|webp))\)$/i);
+          if (figMatch) {
+            closeUl();
+            closeTable();
+            const alt = this.escapeHtml(figMatch[1] || 'Hình minh họa');
+            const src = this.escapeHtml(figMatch[2]);
+            html.push(`<figure class="note-fig"><img class="note-fig-img" data-fig-src="${src}" alt="${alt}" /><figcaption>${alt}</figcaption></figure>`);
+            continue;
           }
 
           if (/^---+$/.test(trimmed)) {
@@ -5305,6 +5714,8 @@
 
       /** Xóa bản đệm xem offline (danh mục + ghi chú) của mọi kho; includeDrafts = xóa cả bản nháp chưa lưu */
       clearAll: async function (includeDrafts) {
+        // v6.6.1: trang đang đọc dở (mã bài = tác giả + từ khóa tiêu đề) cũng là dấu vết trên máy → dọn cùng
+        if (typeof PdfJsReader !== 'undefined') PdfJsReader.clearSavedPages();
         const stores = [this.SNAP_STORE, this.NOTE_STORE].concat(includeDrafts ? [this.DRAFT_STORE] : []);
         await this._tx(stores, 'readwrite', (tx) => {
           stores.forEach(n => tx.objectStore(n).clear());
@@ -6018,6 +6429,49 @@
         }
       },
 
+      /** v6.6: Lưu ảnh đồ thị/minh họa vào figures/[paperId]/ (chỉ cho phép PNG/JPG/WEBP) */
+      saveFigureImage: async function (paperId, fileOrBlob) {
+        if (!this.rootHandle) throw new Error('Chưa kết nối kho.');
+        const SAFE_IMG = {
+          'image/png': 'png',
+          'image/jpeg': 'jpg',
+          'image/webp': 'webp'
+        };
+        let ext = SAFE_IMG[(fileOrBlob && fileOrBlob.type || '').toLowerCase()] || '';
+        if (!ext && fileOrBlob && fileOrBlob.name) {
+          const fe = AppUtils.getFileExt(fileOrBlob.name);
+          if (['png', 'jpg', 'jpeg', 'webp'].includes(fe)) ext = fe === 'jpeg' ? 'jpg' : fe;
+        }
+        if (!ext) throw new Error('Chỉ hỗ trợ ảnh PNG, JPG hoặc WEBP.');
+
+        const figuresDir = await this.rootHandle.getDirectoryHandle('figures', { create: true });
+        const paperFigDir = await figuresDir.getDirectoryHandle(paperId, { create: true });
+        const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '_').slice(0, 15);
+        const rand = Math.random().toString(36).slice(2, 6);
+        const fileName = `fig_${stamp}_${rand}.${ext}`;
+        const fh = await paperFigDir.getFileHandle(fileName, { create: true });
+        const w = await fh.createWritable();
+        await w.write(fileOrBlob);
+        await w.close();
+        await this.appendSyncLog('ADD_FIGURE', `${paperId}/${fileName}`);
+        return `figures/${paperId}/${fileName}`;
+      },
+
+      /** v6.6: Đọc ảnh an toàn từ figures/[paperId]/[file] với kiểm tra đường dẫn và ép kiểu MIME */
+      loadFigureBlob: async function (relPath) {
+        if (!this.rootHandle) throw new Error('Chưa kết nối kho.');
+        const m = String(relPath || '').match(/^figures\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+\.(png|jpe?g|webp))$/i);
+        if (!m) throw new Error('Đường dẫn ảnh không hợp lệ.');
+        const [, paperId, fileName, extRaw] = m;
+        const ext = extRaw.toLowerCase();
+        const mime = ext === 'png' ? 'image/png' : (ext === 'webp' ? 'image/webp' : 'image/jpeg');
+        const figuresDir = await this.rootHandle.getDirectoryHandle('figures');
+        const paperFigDir = await figuresDir.getDirectoryHandle(paperId);
+        const fh = await paperFigDir.getFileHandle(fileName);
+        const raw = await fh.getFile();
+        return new File([raw], fileName, { type: mime });
+      },
+
       /** Lấy tệp an toàn để hiển thị nội tuyến (Split-View) hoặc tải xuống — giữ chặt INLINE_TYPES */
       getSafeInlineAsset: async function (pdfRelPath) {
         const ext = AppUtils.getFileExt(pdfRelPath);
@@ -6222,6 +6676,8 @@
               <button type="button" class="nt-btn" data-md="list" title="Danh sách gạch đầu dòng">Danh sách</button>
               <button type="button" class="nt-btn" data-md="quote" title="Trích nguyên văn kèm số trang">Trích</button>
               <button type="button" class="nt-btn" data-md="table" title="Chèn bảng thông số">Bảng</button>
+              <button type="button" id="btnNoteAddFigure" class="nt-btn" title="Chèn ảnh đồ thị vào figures/ (hoặc dán Ctrl+V trực tiếp)">Ảnh</button>
+              <input type="file" id="inpNoteFigureFile" accept=".png,.jpg,.jpeg,.webp" class="hidden" />
               <span class="nt-sep"></span>
               <span id="noteSymWrap" class="note-sym-wrap">${NoteEditor.symbolButtonsHtml()}</span>
             </div>
@@ -6259,6 +6715,45 @@
             this.togglePreview();
           }
         });
+
+        ta.addEventListener('paste', async (e) => {
+          if (this.readOnly || !this.currentPaper) return;
+          const items = e.clipboardData && e.clipboardData.items ? Array.from(e.clipboardData.items) : [];
+          const imgItem = items.find(it => it.kind === 'file' && /^image\/(png|jpeg|webp)$/i.test(it.type));
+          if (!imgItem) return;
+          e.preventDefault();
+          const file = imgItem.getAsFile();
+          if (file) await this.attachFigureFile(file);
+        });
+
+        const btnFig = document.getElementById('btnNoteAddFigure');
+        const inpFig = document.getElementById('inpNoteFigureFile');
+        if (btnFig && inpFig) {
+          btnFig.addEventListener('click', () => {
+            if (this.readOnly) return;
+            inpFig.click();
+          });
+          inpFig.addEventListener('change', async (e) => {
+            const f = e.target.files && e.target.files[0];
+            inpFig.value = '';
+            if (f) await this.attachFigureFile(f);
+          });
+        }
+
+        const prevEl = document.getElementById('notePreview');
+        if (prevEl) {
+          prevEl.addEventListener('click', (e) => {
+            const pBtn = e.target.closest('[data-jump-page]');
+            if (pBtn && this.currentPaper && typeof App !== 'undefined' && App.jumpToPaperPage) {
+              App.jumpToPaperPage(this.currentPaper.id, Number(pBtn.dataset.jumpPage));
+              return;
+            }
+            const img = e.target.closest('img.note-fig-img');
+            if (img && img.src && img.src.startsWith('blob:')) {
+              window.open(img.src, '_blank');
+            }
+          });
+        }
 
         document.getElementById('btnNoteModeToggle').addEventListener('click', () => this.togglePreview());
         document.getElementById('btnNoteSaveNow').addEventListener('click', () => this.saveNow(false));
@@ -6384,8 +6879,65 @@
         return true;
       },
 
+      _previewBlobUrls: [],
+
+      _revokePreviewBlobs: function () {
+        while (this._previewBlobUrls.length) {
+          try { URL.revokeObjectURL(this._previewBlobUrls.pop()); } catch {}
+        }
+      },
+
+      attachFigureFile: async function (file) {
+        if (!this.currentPaper || this.readOnly) return;
+        this.setStatus('Đang tải ảnh…', 'saving');
+        try {
+          const relPath = await DriveStorage.saveFigureImage(this.currentPaper.id, file);
+          const caption = (file.name && file.name !== 'image.png')
+            ? file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ')
+            : 'Hình minh họa';
+          this.insertAtCursor(`\n![${caption}](${relPath})\n`);
+          this.setStatus('Đã lưu ảnh vào figures/', '');
+          if (typeof App !== 'undefined') App.showToast('Đã lưu ảnh vào ' + relPath, 'success');
+        } catch (err) {
+          if (err && err.code === 'GDRIVE_AUTH_EXPIRED' && typeof App !== 'undefined') {
+            App.handleAuthExpired();
+          } else if (typeof App !== 'undefined') {
+            App.showToast('Không lưu được ảnh: ' + err.message, 'error');
+          }
+          this.setStatus('Lỗi tải ảnh', 'error');
+        }
+      },
+
+      _hydratePreviewFigures: async function (prevEl) {
+        this._revokePreviewBlobs();
+        if (!prevEl) return;
+        const imgs = Array.from(prevEl.querySelectorAll('img[data-fig-src]'));
+        if (imgs.length === 0) return;
+        const paper = this.currentPaper;
+        for (const img of imgs) {
+          if (this.currentPaper !== paper || !this.isPreview) return;
+          const rel = img.dataset.figSrc;
+          try {
+            const file = await DriveStorage.loadFigureBlob(rel);
+            if (this.currentPaper !== paper || !this.isPreview) return;
+            const url = URL.createObjectURL(file);
+            this._previewBlobUrls.push(url);
+            img.src = url;
+          } catch {
+            const fig = img.closest('figure');
+            if (fig) {
+              const errEl = document.createElement('div');
+              errEl.className = 'note-fig-err';
+              errEl.textContent = `Không tải được ảnh (${rel})`;
+              img.replaceWith(errEl);
+            }
+          }
+        }
+      },
+
       unmount: function () {
         this.clearTimer();
+        this._revokePreviewBlobs();
         if (this.isDirty) this.writeDraftNow();
         if (this.draftTimer) { clearTimeout(this.draftTimer); this.draftTimer = null; }
         this.currentPaper = null;
@@ -6404,11 +6956,13 @@
         this.isPreview = !this.isPreview;
         if (this.isPreview) {
           prev.innerHTML = AppUtils.renderMarkdownSafe(ta.value);
+          this._hydratePreviewFigures(prev);
           ta.classList.add('hidden');
           tb.classList.add('hidden');
           prev.classList.remove('hidden');
           btn.innerHTML = AppUtils.icon('edit') + ' Soạn thảo';
         } else {
+          this._revokePreviewBlobs();
           prev.classList.add('hidden');
           ta.classList.remove('hidden');
           tb.classList.remove('hidden');
@@ -6828,7 +7382,8 @@
             <button id="peekOpenPdf" class="btn btn-primary btn-sm" ${hasPdf ? '' : 'disabled'}>${AppUtils.icon(dtInfo.icon)} ${openLbl}</button>
             ${DriveStorage.isCloudMode() && hasPdf && paper._runtime && paper._runtime.cloudPdfId ? `<a class="btn btn-outline btn-sm" href="https://drive.google.com/file/d/${encodeURIComponent(paper._runtime.cloudPdfId)}/view" target="_blank" rel="noopener" style="text-decoration:none;" title="Mở tệp trên ứng dụng Google Drive">${AppUtils.icon('external')} Drive</a>` : ''}
             <button id="peekEditMeta" class="btn btn-outline btn-sm">${AppUtils.icon('edit')} Sửa</button>
-            <button id="peekCopyCite" class="btn btn-outline btn-sm">${AppUtils.icon('copy')} Chép trích dẫn</button>
+            <button id="peekCopyCite" class="btn btn-outline btn-sm">${AppUtils.icon('copy')} Trích dẫn</button>
+            <button id="peekCopyBib" class="btn btn-outline btn-sm" title="Sao chép mã BibTeX (.bib) cho LaTeX / Overleaf">BibTeX</button>
             <span class="spacer"></span>
             <button id="peekDeletePaper" class="btn btn-danger-outline btn-sm">${AppUtils.icon('trash')} Xóa</button>
           </div>
@@ -6849,6 +7404,7 @@
         document.getElementById('peekOpenPdf').addEventListener('click', () => callbacks.onOpenPdf(paper.id));
         document.getElementById('peekEditMeta').addEventListener('click', () => callbacks.onEditPaper(paper.id));
         document.getElementById('peekCopyCite').addEventListener('click', () => callbacks.onCopyCitation(paper.id));
+        document.getElementById('peekCopyBib').addEventListener('click', () => callbacks.onCopyBibTeX(paper.id));
         document.getElementById('peekDeletePaper').addEventListener('click', () => callbacks.onDeletePaper(paper.id));
 
         document.querySelectorAll('[data-toggle-folder]').forEach(btn => {
@@ -7275,6 +7831,565 @@
     };
 
     /* ==========================================================================
+     * MODULE 5b: PdfJsReader — Vẽ PDF bằng PDF.js (v6.5.2) cho iPad / điện thoại,
+     * nơi khung nhúng PDF của trình duyệt chỉ hiện trang đầu và không cuộn được.
+     * Chỉ dùng dữ liệu nhị phân (không URL), không vẽ lớp liên kết/biểu mẫu, không chạy script trong PDF.
+     * ========================================================================== */
+    const PdfJsReader = {
+      LIB_SRC: 'pdf.min.js',
+      WORKER_SRC: 'pdf.worker.min.js',
+      PREF_KEY: 'rh_pdf_engine',
+      MAX_CANVAS_PX: 8000000,
+      KEEP_MARGIN_PX: 1600,
+      _libPromise: null,
+      _worker: null,
+      _session: 0,
+      doc: null,
+      loadingTask: null,
+      pages: [],
+      zoom: 1,
+      baseWidth: 0,
+      scroller: null,
+      pagesEl: null,
+      indicator: null,
+      io: null,
+      ro: null,
+      _lastWidth: 0,
+      _relayoutTimer: null,
+
+      isTouchMobile: function () {
+        const ua = navigator.userAgent || '';
+        return /iPad|iPhone|iPod|Android/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      },
+
+      // 'pdfjs' | 'native' — mặc định PDF.js trên iPad/điện thoại, khung nhúng của trình duyệt trên máy tính
+      engine: function () {
+        let pref = '';
+        try { pref = localStorage.getItem(this.PREF_KEY) || ''; } catch {}
+        if (pref === 'pdfjs' || pref === 'native') return pref;
+        return this.isTouchMobile() ? 'pdfjs' : 'native';
+      },
+
+      isActive: function () {
+        return Boolean(this.scroller);
+      },
+
+      ensureLib: function () {
+        if (window.pdfjsLib && this._worker) return Promise.resolve(window.pdfjsLib);
+        if (typeof Promise.withResolvers !== 'function' || typeof Worker !== 'function') {
+          return Promise.reject(new Error('trình duyệt quá cũ để vẽ PDF — cần iPadOS/iOS 17.4 trở lên'));
+        }
+        if (!this._libPromise) {
+          this._libPromise = new Promise((resolve, reject) => {
+            const done = () => {
+              const lib = window.pdfjsLib;
+              if (!lib || typeof lib.getDocument !== 'function') { reject(new Error('Thư viện PDF.js không hợp lệ.')); return; }
+              try {
+                if (!this._worker) {
+                  this._worker = new Worker(this.WORKER_SRC);
+                  lib.GlobalWorkerOptions.workerPort = this._worker;
+                }
+              } catch (e) { reject(e); return; }
+              resolve(lib);
+            };
+            if (window.pdfjsLib) { done(); return; }
+            const s = document.createElement('script');
+            s.src = this.LIB_SRC;
+            s.async = true;
+            s.onload = done;
+            s.onerror = () => reject(new Error('Không tải được thư viện PDF.js (kiểm tra kết nối mạng).'));
+            document.head.appendChild(s);
+          }).catch((err) => { this._libPromise = null; throw err; });
+        }
+        return this._libPromise;
+      },
+
+      open: async function (stage, blob, opts) {
+        this.close();
+        const session = ++this._session;
+        const title = (opts && opts.title) || '';
+        this.zoom = 1;
+
+        const lib = await this.ensureLib();
+        if (session !== this._session) return false;
+
+        const data = new Uint8Array(await blob.arrayBuffer());
+        if (session !== this._session) return false;
+
+        const task = lib.getDocument({
+          data,
+          useWasm: false,
+          enableXfa: false,
+          disableWorkerRendering: true,
+          stopAtErrors: false
+        });
+        task.onPassword = () => {
+          const err = new Error('Tệp PDF có mật khẩu — bấm "Tab mới" để mở bằng trình xem của trình duyệt.');
+          err.code = 'PDF_PASSWORD';
+          task.destroy();
+          task._rhPasswordErr = err;
+        };
+        this.loadingTask = task;
+
+        let doc;
+        try {
+          doc = await task.promise;
+        } catch (err) {
+          if (session !== this._session) return false;
+          this.loadingTask = null;
+          throw task._rhPasswordErr || err;
+        }
+        if (session !== this._session) { try { doc.destroy(); } catch {} return false; }
+        this.doc = doc;
+
+        const first = await doc.getPage(1);
+        if (session !== this._session) return false;
+        const vp1 = first.getViewport({ scale: 1 });
+
+        stage.innerHTML = '';
+        const scroller = document.createElement('div');
+        scroller.className = 'pdfjs-scroll';
+        scroller.setAttribute('role', 'document');
+        scroller.setAttribute('aria-label', title);
+        scroller.tabIndex = 0;
+        const pagesEl = document.createElement('div');
+        pagesEl.className = 'pdfjs-pages';
+        scroller.appendChild(pagesEl);
+        const indicator = document.createElement('div');
+        indicator.className = 'pdfjs-pageind';
+        indicator.setAttribute('aria-live', 'polite');
+        stage.appendChild(scroller);
+        stage.appendChild(indicator);
+        this.scroller = scroller;
+        this.pagesEl = pagesEl;
+        this.indicator = indicator;
+
+        this.pages = [];
+        for (let i = 1; i <= doc.numPages; i++) {
+          const el = document.createElement('div');
+          el.className = 'pdfjs-page';
+          el.dataset.page = String(i);
+          el.setAttribute('aria-label', 'Trang ' + i);
+          pagesEl.appendChild(el);
+          this.pages.push({ num: i, el, w: vp1.width, h: vp1.height, sized: i === 1, page: i === 1 ? first : null, canvas: null, task: null, renderedScale: 0 });
+        }
+
+        this.layout();
+
+        this.io = new IntersectionObserver((entries) => this._onIntersect(entries), {
+          root: scroller,
+          rootMargin: this.KEEP_MARGIN_PX + 'px 0px'
+        });
+        this.pages.forEach(p => this.io.observe(p.el));
+
+        this._lastWidth = scroller.clientWidth;
+        if (typeof ResizeObserver === 'function') {
+          this.ro = new ResizeObserver(() => {
+            const w = this.scroller ? this.scroller.clientWidth : 0;
+            if (!w || Math.abs(w - this._lastWidth) < 4) return;
+            clearTimeout(this._relayoutTimer);
+            this._relayoutTimer = setTimeout(() => this.relayout(), 180);
+          });
+          this.ro.observe(scroller);
+        }
+
+        this._paperId = (opts && opts.paperId) || '';
+        this._curPage = 1;
+        this._searchQuery = '';
+        this._searchMatches = [];
+        this._searchIdx = -1;
+
+        indicator.title = 'Bấm để nhập số trang cần nhảy tới';
+        indicator.addEventListener('click', () => {
+          if (!this.pages.length) return;
+          const ans = prompt(`Nhảy tới trang (1 – ${this.pages.length}):`, String(this._curPage || 1));
+          if (ans !== null) {
+            const n = parseInt(ans, 10);
+            if (n >= 1 && n <= this.pages.length) this.goToPage(n, true);
+          }
+        });
+
+        scroller.addEventListener('scroll', () => this._updateIndicator(), { passive: true });
+        this._bindPinch(scroller);
+
+        const initialPage = (opts && opts.initialPage) || this.getSavedPage(this._paperId);
+        if (initialPage && initialPage > 1 && initialPage <= doc.numPages) {
+          this.goToPage(initialPage, Boolean(opts && opts.initialPage));
+        } else {
+          this._updateIndicator();
+        }
+        return true;
+      },
+
+      PAGE_MEM_KEY: 'rh_pdf_pages',
+
+      getSavedPage: function (paperId) {
+        if (!paperId) return 1;
+        try {
+          const map = JSON.parse(localStorage.getItem(this.PAGE_MEM_KEY) || '{}');
+          const n = Number(map[paperId]);
+          return Number.isFinite(n) && n >= 1 ? n : 1;
+        } catch {
+          return 1;
+        }
+      },
+
+      _savePage: function (paperId, pageNum) {
+        if (!paperId || !pageNum) return;
+        try {
+          const map = JSON.parse(localStorage.getItem(this.PAGE_MEM_KEY) || '{}');
+          delete map[paperId];   // xóa rồi thêm lại → bài vừa đọc nằm cuối danh sách (bỏ bài cũ nhất trước)
+          // v6.6.1: tắt "Lưu bản đệm" thì không nhớ trang; trang 1 không cần nhớ
+          if (pageNum > 1 && (typeof OfflineCache === 'undefined' || OfflineCache.isEnabled())) map[paperId] = pageNum;
+          const keys = Object.keys(map);
+          if (keys.length > 200) {
+            keys.slice(0, keys.length - 200).forEach(k => delete map[k]);
+          }
+          if (Object.keys(map).length) localStorage.setItem(this.PAGE_MEM_KEY, JSON.stringify(map));
+          else localStorage.removeItem(this.PAGE_MEM_KEY);
+        } catch {}
+      },
+
+      clearSavedPages: function () {
+        clearTimeout(this._savePageTimer);
+        try { localStorage.removeItem(this.PAGE_MEM_KEY); } catch {}
+      },
+
+      goToPage: function (pageNum, flash) {
+        if (!this.scroller || !this.pages.length) return false;
+        const n = Math.max(1, Math.min(this.pages.length, Math.floor(Number(pageNum) || 1)));
+        const p = this.pages[n - 1];
+        if (!p) return false;
+        this.scroller.scrollTop = Math.max(0, p.el.offsetTop - 8);
+        this._updateIndicator();
+        if (flash) {
+          p.el.classList.add('page-flash');
+          setTimeout(() => p.el.classList.remove('page-flash'), 1200);
+        }
+        return true;
+      },
+
+      // Độ rộng trang tính theo khung (vừa khung = 100%) nhân với mức thu phóng
+      _fitWidth: function () {
+        const w = this.scroller ? this.scroller.clientWidth : 0;
+        return Math.max(200, w - 24);
+      },
+
+      _cssSize: function (p) {
+        const base = this._fitWidth();
+        const width = Math.round(base * this.zoom);
+        const height = Math.round(width * (p.h / p.w));
+        return { width, height };
+      },
+
+      layout: function () {
+        if (!this.pagesEl) return;
+        this.pagesEl.classList.toggle('zoomed', this.zoom > 1.001);
+        this.pages.forEach(p => {
+          const s = this._cssSize(p);
+          p.el.style.width = s.width + 'px';
+          p.el.style.height = s.height + 'px';
+        });
+      },
+
+      relayout: function () {
+        if (!this.scroller) return;
+        const sc = this.scroller;
+        const ratioY = sc.scrollHeight > 0 ? sc.scrollTop / sc.scrollHeight : 0;
+        const ratioX = sc.scrollWidth > sc.clientWidth ? sc.scrollLeft / (sc.scrollWidth - sc.clientWidth) : 0.5;
+        this._lastWidth = sc.clientWidth;
+        this.pages.forEach(p => this._release(p));
+        this.layout();
+        sc.scrollTop = Math.round(ratioY * sc.scrollHeight);
+        if (sc.scrollWidth > sc.clientWidth) sc.scrollLeft = Math.round(ratioX * (sc.scrollWidth - sc.clientWidth));
+        // Vẽ lại các trang đang nằm trong vùng nhìn thấy
+        if (this.io) {
+          this.pages.forEach(p => { this.io.unobserve(p.el); this.io.observe(p.el); });
+        }
+        this._updateIndicator();
+      },
+
+      setZoom: function (z) {
+        const nz = Math.max(0.5, Math.min(3, Math.round(z * 100) / 100));
+        if (Math.abs(nz - this.zoom) < 0.001) return this.zoom;
+        this.zoom = nz;
+        this.relayout();
+        return this.zoom;
+      },
+
+      _onIntersect: function (entries) {
+        entries.forEach(entry => {
+          const p = this.pages[Number(entry.target.dataset.page) - 1];
+          if (!p) return;
+          if (entry.isIntersecting) this._render(p);
+          else this._release(p);
+        });
+      },
+
+      _render: async function (p) {
+        if (!this.doc || p.task) return;
+        const session = this._session;
+        try {
+          if (!p.page) p.page = await this.doc.getPage(p.num);
+          if (session !== this._session || !this.scroller) return;
+          if (!p.sized) {
+            const v = p.page.getViewport({ scale: 1 });
+            p.w = v.width; p.h = v.height; p.sized = true;
+            const s0 = this._cssSize(p);
+            p.el.style.width = s0.width + 'px';
+            p.el.style.height = s0.height + 'px';
+          }
+          const css = this._cssSize(p);
+          const cssScale = css.width / p.w;
+          let outScale = Math.min(window.devicePixelRatio || 1, 2);
+          const area = (css.width * outScale) * (css.height * outScale);
+          if (area > this.MAX_CANVAS_PX) outScale *= Math.sqrt(this.MAX_CANVAS_PX / area);
+          const renderScale = cssScale * outScale;
+          if (p.canvas && Math.abs(p.renderedScale - renderScale) < 0.001) return;
+
+          const viewport = p.page.getViewport({ scale: renderScale });
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.floor(viewport.width));
+          canvas.height = Math.max(1, Math.floor(viewport.height));
+          canvas.style.width = css.width + 'px';
+          canvas.style.height = css.height + 'px';
+          canvas.setAttribute('aria-hidden', 'true');
+
+          // annotationMode 1: vẽ cả nét tô/ghi chú tay đã lưu trong PDF (vd. Apple Pencil), nhưng không dựng biểu mẫu
+          p.task = p.page.render({ canvas, viewport, annotationMode: 1 });
+          await p.task.promise;
+          p.task = null;
+          if (session !== this._session || !this.scroller) { this._freeCanvas(canvas); return; }
+          if (p.canvas) this._freeCanvas(p.canvas);
+          p.canvas = canvas;
+          p.renderedScale = renderScale;
+          p.el.textContent = '';
+          p.el.appendChild(canvas);
+          p.el.classList.add('rendered');
+          this._renderTextLayer(p, cssScale, session);
+        } catch (err) {
+          p.task = null;
+          if (err && err.name === 'RenderingCancelledException') return;
+          if (session !== this._session) return;
+          console.warn('PDF.js: không vẽ được trang ' + p.num, err);
+          p.el.classList.add('failed');
+          p.el.textContent = 'Không hiển thị được trang ' + p.num;
+        }
+      },
+
+      _freeCanvas: function (c) {
+        try { c.width = 0; c.height = 0; c.remove(); } catch {}
+      },
+
+      // Giải phóng bộ nhớ trang ra khỏi vùng nhìn — Safari iPad giới hạn tổng bộ nhớ canvas
+      _release: function (p) {
+        if (p.task) { try { p.task.cancel(); } catch {} p.task = null; }
+        if (p.canvas) { this._freeCanvas(p.canvas); p.canvas = null; }
+        p.renderedScale = 0;
+        p.el.classList.remove('rendered', 'failed');
+        p.el.textContent = '';
+      },
+
+      _renderTextLayer: async function (p, cssScale, session) {
+        if (!this.doc || !p.page || !window.pdfjsLib) return;
+        try {
+          if (!p.textContent) {
+            p.textContent = await p.page.getTextContent();
+          }
+          if (session !== this._session || !p.canvas || !p.el.isConnected) return;
+          const oldLayer = p.el.querySelector('.pdfjs-text-layer');
+          if (oldLayer) oldLayer.remove();
+
+          const cssVp = p.page.getViewport({ scale: cssScale });
+          const layer = document.createElement('div');
+          layer.className = 'pdfjs-text-layer';
+          const Util = window.pdfjsLib.Util;
+          const items = (p.textContent && p.textContent.items) || [];
+          const frag = document.createDocumentFragment();
+          const q = (this._searchQuery || '').toLowerCase();
+
+          // v6.6.1: chèn <br> giữa các dòng (PDF báo hasEOL, hoặc đường chân chữ đổi) để chép nhiều dòng không dính chữ
+          let lastBase = null, lastH = 0, needBreak = false;
+          const addBreak = () => { if (frag.lastChild && frag.lastChild.nodeName !== 'BR') frag.appendChild(document.createElement('br')); };
+          for (let i = 0; i < items.length; i++) {
+            const it = items[i];
+            if (!it) continue;
+            if (!it.str) { if (it.hasEOL) needBreak = true; continue; }
+            const tx = Util.transform(cssVp.transform, it.transform);
+            const fontHeight = Math.hypot(tx[2], tx[3]);
+            if (fontHeight < 2) continue;
+            if (needBreak || (lastBase !== null && Math.abs(tx[5] - lastBase) > Math.max(lastH, fontHeight) * 0.5)) addBreak();
+            needBreak = Boolean(it.hasEOL);
+            lastBase = tx[5];
+            lastH = fontHeight;
+            const angle = Math.atan2(tx[1], tx[0]);
+            const span = document.createElement('span');
+            span.textContent = it.str;
+            span.dataset.ti = String(i);
+            span.style.left = tx[4].toFixed(1) + 'px';
+            span.style.top = (tx[5] - fontHeight).toFixed(1) + 'px';
+            span.style.fontSize = fontHeight.toFixed(1) + 'px';
+            if (Math.abs(angle) > 0.01) {
+              span.style.transform = `rotate(${angle.toFixed(4)}rad)`;
+            }
+            if (q && it.str.toLowerCase().includes(q)) {
+              span.classList.add('pdfjs-hit');
+              const active = this._searchMatches[this._searchIdx];
+              if (active && active.pageNum === p.num && active.itemIdx === i) {
+                span.classList.add('pdfjs-hit-cur');
+              }
+            }
+            frag.appendChild(span);
+          }
+          layer.appendChild(frag);
+          p.el.appendChild(layer);
+        } catch {}
+      },
+
+      search: async function (rawQuery) {
+        const q = String(rawQuery || '').trim();
+        this._searchQuery = q;
+        this._searchMatches = [];
+        this._searchIdx = -1;
+        this._refreshSearchHighlights();
+        if (!q || !this.doc) return { total: 0, index: 0 };
+
+        const session = this._session;
+        const ql = q.toLowerCase();
+        const pages = this.pages, doc = this.doc;
+        try {
+          for (const p of pages) {
+            if (session !== this._session || this._searchQuery !== q) return null;
+            if (!p.page) p.page = await doc.getPage(p.num);
+            if (!p.textContent) p.textContent = await p.page.getTextContent();
+            if (session !== this._session || this._searchQuery !== q) return null;
+            const items = (p.textContent && p.textContent.items) || [];
+            for (let i = 0; i < items.length; i++) {
+              const str = items[i] && items[i].str;
+              if (str && str.toLowerCase().includes(ql)) {
+                this._searchMatches.push({ pageNum: p.num, itemIdx: i });
+              }
+            }
+          }
+        } catch (err) {
+          // v6.6.1: đổi/đóng bài khi đang tìm → tài liệu đã bị hủy; bỏ lượt tìm cũ thay vì báo lỗi
+          if (session !== this._session || this._searchQuery !== q) return null;
+          throw err;
+        }
+        if (this._searchMatches.length > 0) {
+          this._searchIdx = 0;
+          this._focusCurrentMatch();
+        } else {
+          this._refreshSearchHighlights();
+        }
+        return { total: this._searchMatches.length, index: this._searchMatches.length ? 1 : 0 };
+      },
+
+      stepSearch: function (delta) {
+        const total = this._searchMatches.length;
+        if (!total) return { total: 0, index: 0 };
+        this._searchIdx = (this._searchIdx + delta + total) % total;
+        this._focusCurrentMatch();
+        return { total, index: this._searchIdx + 1 };
+      },
+
+      clearSearch: function () {
+        this._searchQuery = '';
+        this._searchMatches = [];
+        this._searchIdx = -1;
+        this._refreshSearchHighlights();
+      },
+
+      _focusCurrentMatch: function () {
+        const cur = this._searchMatches[this._searchIdx];
+        if (!cur) return;
+        this.goToPage(cur.pageNum, false);
+        this._refreshSearchHighlights();
+      },
+
+      _refreshSearchHighlights: function () {
+        const ql = (this._searchQuery || '').toLowerCase();
+        const active = this._searchMatches[this._searchIdx] || null;
+        this.pages.forEach(p => {
+          const layer = p.el.querySelector('.pdfjs-text-layer');
+          if (!layer) return;
+          layer.querySelectorAll('span').forEach(sp => {
+            const hit = Boolean(ql && sp.textContent.toLowerCase().includes(ql));
+            sp.classList.toggle('pdfjs-hit', hit);
+            const isCur = Boolean(hit && active && active.pageNum === p.num && Number(sp.dataset.ti) === active.itemIdx);
+            sp.classList.toggle('pdfjs-hit-cur', isCur);
+          });
+        });
+      },
+
+      _updateIndicator: function () {
+        if (!this.scroller || !this.indicator || !this.pages.length) return;
+        const sc = this.scroller;
+        const mid = sc.scrollTop + sc.clientHeight / 3;
+        let cur = 1;
+        for (const p of this.pages) {
+          if (p.el.offsetTop <= mid) cur = p.num; else break;
+        }
+        this._curPage = cur;
+        this.indicator.textContent = `Trang ${cur} / ${this.pages.length}`;
+        if (this._paperId) {
+          clearTimeout(this._savePageTimer);
+          this._savePageTimer = setTimeout(() => this._savePage(this._paperId, cur), 450);
+        }
+      },
+
+      // Chụm hai ngón trên iPad (sự kiện gesture* của Safari): xem trước bằng CSS, nhả tay mới vẽ lại nét
+      _bindPinch: function (scroller) {
+        let start = 1;
+        const onStart = (e) => { e.preventDefault(); start = this.zoom; };
+        const onChange = (e) => {
+          e.preventDefault();
+          if (!this.pagesEl) return;
+          const target = Math.max(0.5, Math.min(3, start * e.scale));
+          this.pagesEl.style.transformOrigin = 'top center';
+          this.pagesEl.style.transform = `scale(${target / this.zoom})`;
+        };
+        const onEnd = (e) => {
+          e.preventDefault();
+          if (this.pagesEl) this.pagesEl.style.transform = '';
+          const z = this.setZoom(start * e.scale);
+          if (typeof App !== 'undefined' && App.state) {
+            App.state.readerZoom = z;
+            const lbl = document.getElementById('readerZoomVal');
+            if (lbl) lbl.textContent = Math.round(z * 100) + '%';
+          }
+        };
+        scroller.addEventListener('gesturestart', onStart);
+        scroller.addEventListener('gesturechange', onChange);
+        scroller.addEventListener('gestureend', onEnd);
+      },
+
+      close: function () {
+        this._session++;
+        clearTimeout(this._relayoutTimer);
+        clearTimeout(this._savePageTimer);
+        this._searchQuery = '';
+        this._searchMatches = [];
+        this._searchIdx = -1;
+        this._paperId = '';
+        if (this.io) { this.io.disconnect(); this.io = null; }
+        if (this.ro) { this.ro.disconnect(); this.ro = null; }
+        this.pages.forEach(p => {
+          if (p.task) { try { p.task.cancel(); } catch {} }
+          if (p.canvas) this._freeCanvas(p.canvas);
+          if (p.page) { try { p.page.cleanup(); } catch {} }
+        });
+        this.pages = [];
+        if (this.loadingTask) { try { this.loadingTask.destroy(); } catch {} this.loadingTask = null; }
+        this.doc = null;
+        this.scroller = null;
+        this.pagesEl = null;
+        this.indicator = null;
+        this.zoom = 1;
+      }
+    };
+
+    /* ==========================================================================
      * MODULE 6: App — Điều phối toàn bộ sự kiện, đa kho gốc & thư mục dự án
      * ========================================================================== */
     const App = {
@@ -7629,6 +8744,10 @@
 
         document.getElementById('btnBulkAssignFolder').addEventListener('click', () => this.applyBulkFolder(true));
         document.getElementById('btnBulkRemoveFolder').addEventListener('click', () => this.applyBulkFolder(false));
+        document.getElementById('btnBulkExportBib').addEventListener('click', () => this.exportCitationsSelected('bib'));
+        document.getElementById('btnBulkExportRis').addEventListener('click', () => this.exportCitationsSelected('ris'));
+        document.getElementById('btnExportBib').addEventListener('click', () => this.exportCitationsFiltered('bib'));
+        document.getElementById('btnExportRis').addEventListener('click', () => this.exportCitationsFiltered('ris'));
 
         // Nút tạo nhanh thư mục gợi ý (nếu có trong giao diện)
         document.querySelectorAll('[data-seed-folder]').forEach(btn => {
@@ -7679,6 +8798,12 @@
           if (e.key === 'Enter' && t && t.classList && t.classList.contains('paper-row')) {
             e.preventDefault();
             this.openQuickPeek(t.dataset.id);
+            return;
+          }
+          // Ctrl+F khi đang đọc PDF bằng PDF.js → mở thanh tìm chữ trong PDF
+          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && this.state.readerOpen && PdfJsReader.isActive()) {
+            e.preventDefault();
+            this.openReaderFindBar();
             return;
           }
           // Phím / → tìm kiếm
@@ -7841,7 +8966,10 @@
                   <div class="param-row ${e ? 'filled' : ''}" data-param-row="${esc(c.key)}">
                     <label for="pv_${esc(c.key)}"><span>${ParamSchema.labelHtml(c.label)}</span>${c.unit ? `<span class="unit">${esc(c.unit)}</span>` : ''}</label>
                     <input class="pv" id="pv_${esc(c.key)}" type="text" value="${e ? esc(e.display) : ''}" placeholder="${esc(c.example || '')}" ${listId ? `list="${listId}"` : ''} autocomplete="off" />
-                    <input class="pe" type="text" value="${e ? esc(e.evidence || '') : ''}" placeholder="Nguồn: p.4, Fig. 2" aria-label="Nguồn của ${esc(c.label)}" autocomplete="off" />
+                    <div class="param-ev-wrap">
+                      <input class="pe" type="text" value="${e ? esc(e.evidence || '') : ''}" placeholder="Nguồn: p.4, Fig. 2" aria-label="Nguồn của ${esc(c.label)}" autocomplete="off" />
+                      ${(() => { const pn = e ? AppUtils.extractFirstPageNum(e.evidence) : null; return pn ? `<button type="button" class="md-page-link" data-jump-page="${pn}" title="Mở PDF tại trang ${pn}">p.${pn}</button>` : ''; })()}
+                    </div>
                     ${listId ? `<datalist id="${listId}">${(c.options || []).map(o => `<option value="${esc(o)}"></option>`).join('')}</datalist>` : ''}
                     ${parsedHint(c, e)}
                   </div>`;
@@ -7851,6 +8979,10 @@
 
         document.getElementById('peekPresetSelect').addEventListener('change', (ev) => {
           this.renderPeekParams(this.state.papers.find(p => p.id === paper.id) || paper, ev.target.value);
+        });
+
+        mount.querySelectorAll('[data-jump-page]').forEach(btn => {
+          btn.addEventListener('click', () => this.jumpToPaperPage(paper.id, Number(btn.dataset.jumpPage)));
         });
 
         mount.querySelectorAll('[data-param-row]').forEach(row => {
@@ -7914,6 +9046,7 @@
         });
         document.getElementById('matrixControls').classList.toggle('hidden', !isMatrix);
         document.getElementById('listSortWrap').classList.toggle('hidden', isMatrix);
+        document.getElementById('listExportWrap').classList.toggle('hidden', isMatrix);
         document.querySelector('.paper-table').classList.toggle('hidden', isMatrix);
         document.getElementById('matrixWrap').classList.toggle('hidden', !isMatrix);
 
@@ -10012,6 +11145,7 @@
           onEditPaper: (id) => this.editPaperById(id),
           onOpenPdf: (id) => this.openPaperPdf(id),
           onCopyCitation: (id) => this.copyCitation(id),
+          onCopyBibTeX: (id) => this.copyBibTeX(id),
           onDeletePaper: (id) => this.openDeleteModal(id),
           onNoteSaved: (savedPaper) => {
             const idx = this.state.papers.findIndex(p => p.id === savedPaper.id);
@@ -10052,6 +11186,30 @@
       /* ---------- v6.5: TRÌNH ĐỌC SPLIT-VIEW (PC & iPad) ---------- */
       bindReaderEvents: function () {
         document.getElementById('btnCloseReader').addEventListener('click', () => this.closeReader());
+        document.getElementById('btnReaderFind').addEventListener('click', () => this.toggleReaderFindBar());
+        document.getElementById('btnReaderFindClose').addEventListener('click', () => this.closeReaderFindBar());
+        document.getElementById('btnReaderFindPrev').addEventListener('click', () => this.stepReaderFind(-1));
+        document.getElementById('btnReaderFindNext').addEventListener('click', () => this.stepReaderFind(1));
+        const inpFind = document.getElementById('inpReaderFind');
+        let findTimer = null;
+        inpFind.addEventListener('input', () => {
+          clearTimeout(findTimer);
+          findTimer = setTimeout(() => this.runReaderFind(), 220);
+        });
+        inpFind.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            if (PdfJsReader._searchQuery === inpFind.value.trim() && PdfJsReader._searchMatches.length > 0) {
+              this.stepReaderFind(e.shiftKey ? -1 : 1);
+            } else {
+              this.runReaderFind();
+            }
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            this.closeReaderFindBar();
+          }
+        });
 
         document.getElementById('btnReaderToggleFull').addEventListener('click', () => {
           this.state.readerFull = !this.state.readerFull;
@@ -10133,7 +11291,8 @@
       },
 
       setReaderZoom: function (val) {
-        const z = Math.max(0.5, Math.min(3, Math.round(val * 100) / 100));
+        let z = Math.max(0.5, Math.min(3, Math.round(val * 100) / 100));
+        if (PdfJsReader.isActive()) z = PdfJsReader.setZoom(z);
         this.state.readerZoom = z;
         const img = document.getElementById('readerImageEl');
         if (img) {
@@ -10151,6 +11310,7 @@
       },
 
       closeReader: function () {
+        PdfJsReader.close();
         this._revokeReaderBlob();
         this.state.readerOpen = false;
         this.state.readerPaperId = null;
@@ -10158,6 +11318,8 @@
         this.state.readerFull = false;
         const layout = document.getElementById('workspaceLayout');
         layout.classList.remove('reading-mode', 'reader-full', 'reader-mobile-notes');
+        this.closeReaderFindBar();
+        document.getElementById('btnReaderFind').classList.add('hidden');
         document.getElementById('readerPane').classList.add('hidden');
         document.getElementById('readerSplitter').classList.add('hidden');
         document.getElementById('readerStage').innerHTML = '';
@@ -10204,7 +11366,7 @@
         }
       },
 
-      openPaperPdf: async function (paperId) {
+      openPaperPdf: async function (paperId, targetPage) {
         const paper = this.state.papers.find(p => p.id === paperId);
         if (!paper || !paper.pdf_file) return;
         if (this.state.offlineReadOnly) {
@@ -10224,6 +11386,7 @@
           await this.openQuickPeek(paperId);
         }
 
+        PdfJsReader.close();
         this._revokeReaderBlob();
         this.state.readerOpen = true;
         this.state.readerPaperId = paperId;
@@ -10243,8 +11406,11 @@
         titleEl.textContent = paper.title || paper.id;
         titleEl.title = paper.title || paper.id;
 
+        const pdfEngine = ext === 'pdf' ? PdfJsReader.engine() : '';
         const zoomGroup = document.getElementById('readerZoomGroup');
-        zoomGroup.classList.toggle('hidden', ext === 'pdf');
+        zoomGroup.classList.toggle('hidden', pdfEngine === 'native');
+        document.getElementById('btnReaderFind').classList.toggle('hidden', pdfEngine !== 'pdfjs');
+        this.closeReaderFindBar();
         document.getElementById('readerZoomVal').textContent = '100%';
 
         const driveBtn = document.getElementById('btnReaderOpenDrive');
@@ -10258,7 +11424,7 @@
 
         const ua = navigator.userAgent || '';
         const isIpad = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-        document.getElementById('readerIpadBar').classList.toggle('hidden', !(isIpad && ext === 'pdf'));
+        document.getElementById('readerIpadBar').classList.toggle('hidden', !(isIpad && pdfEngine === 'native'));
 
         const stage = document.getElementById('readerStage');
         stage.innerHTML = `<div class="reader-state-box">${AppUtils.icon('sync', 'spinning')}<p>Đang tải tệp từ ${DriveStorage.isCloudMode() ? 'Google Drive' : 'thư mục kho'}…</p></div>`;
@@ -10277,7 +11443,26 @@
           const blobUrl = URL.createObjectURL(asset.file);
           this.state.readerBlobUrl = blobUrl;
 
-          if (asset.ext === 'pdf') {
+          if (asset.ext === 'pdf' && pdfEngine === 'pdfjs') {
+            try {
+              await PdfJsReader.open(stage, asset.file, {
+                title: paper.title || paper.id,
+                paperId: paper.id,
+                initialPage: targetPage || 0
+              });
+              if (!targetPage && PdfJsReader._curPage > 1) {
+                this.showToast(`Đã mở lại trang ${PdfJsReader._curPage}.`, '');
+              }
+            } catch (pdfErr) {
+              if (!this.state.readerOpen || this.state.readerPaperId !== paperId) return;
+              console.warn('PDF.js:', pdfErr);
+              const msg = pdfErr && pdfErr.code === 'PDF_PASSWORD'
+                ? pdfErr.message
+                : 'Không hiển thị được PDF trong khung đọc' + (pdfErr && pdfErr.message ? ' (' + pdfErr.message + ')' : '') + '. Bấm "Tab mới" để mở bằng trình xem của trình duyệt.';
+              stage.innerHTML = `<div class="reader-state-box"><p>${AppUtils.escapeHtml(msg)}</p></div>`;
+              document.getElementById('readerZoomGroup').classList.add('hidden');
+            }
+          } else if (asset.ext === 'pdf') {
             stage.innerHTML = `<iframe class="reader-iframe" src="${blobUrl}" title="${AppUtils.escapeHtml(paper.title || paper.id)}"></iframe>`;
           } else {
             stage.innerHTML = `<div class="reader-img-scroll"><img id="readerImageEl" class="reader-img" src="${blobUrl}" alt="${AppUtils.escapeHtml(paper.title || paper.id)}" /></div>`;
@@ -10504,6 +11689,142 @@
           this.showToast('Đã sao chép trích dẫn Unicode (dán thẳng vào Word).', 'success');
         } catch {
           prompt('Sao chép trích dẫn:', text);
+        }
+      },
+
+      copyBibTeX: async function (paperId) {
+        const paper = this.state.papers.find(p => p.id === paperId);
+        if (!paper) return;
+        const bib = AppUtils.formatBibTeX(paper);
+        try {
+          await navigator.clipboard.writeText(bib);
+          this.showToast('Đã sao chép mã BibTeX.', 'success');
+        } catch {
+          prompt('Sao chép BibTeX:', bib);
+        }
+      },
+
+      _downloadTextFile: function (content, filename, mime) {
+        const blob = new Blob([content], { type: mime });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 600);
+      },
+
+      _exportCitationsList: function (papers, fmt, suffix) {
+        if (!papers || papers.length === 0) {
+          this.showToast('Không có tài liệu nào để xuất trích dẫn.', 'error');
+          return;
+        }
+        const stamp = new Date().toISOString().slice(0, 10);
+        if (fmt === 'ris') {
+          const body = papers.map(p => AppUtils.formatRIS(p)).join('\r\n\r\n') + '\r\n';
+          const name = `trich-dan_${suffix}_${stamp}.ris`;
+          this._downloadTextFile(body, name, 'application/x-research-info-systems;charset=utf-8');
+          this.showToast(`Đã xuất ${papers.length} tài liệu ra ${name}.`, 'success');
+        } else {
+          const body = papers.map(p => AppUtils.formatBibTeX(p)).join('\n\n') + '\n';
+          const name = `trich-dan_${suffix}_${stamp}.bib`;
+          this._downloadTextFile(body, name, 'application/x-bibtex;charset=utf-8');
+          this.showToast(`Đã xuất ${papers.length} tài liệu ra ${name}.`, 'success');
+        }
+      },
+
+      exportCitationsSelected: function (fmt) {
+        const list = this.state.papers.filter(p => this.state.checkedIds.has(p.id));
+        this._exportCitationsList(list, fmt, 'da-chon');
+      },
+
+      exportCitationsFiltered: function (fmt) {
+        const list = this.getFilteredPapers();
+        this._exportCitationsList(list, fmt, 'danh-sach');
+      },
+
+      openReaderFindBar: function () {
+        if (!PdfJsReader.isActive()) return;
+        const bar = document.getElementById('readerFindBar');
+        bar.classList.remove('hidden');
+        const inp = document.getElementById('inpReaderFind');
+        inp.focus();
+        inp.select();
+      },
+
+      toggleReaderFindBar: function () {
+        const bar = document.getElementById('readerFindBar');
+        if (bar.classList.contains('hidden')) this.openReaderFindBar();
+        else this.closeReaderFindBar();
+      },
+
+      closeReaderFindBar: function () {
+        const bar = document.getElementById('readerFindBar');
+        if (bar) bar.classList.add('hidden');
+        const cnt = document.getElementById('readerFindCount');
+        if (cnt) cnt.textContent = '';
+        PdfJsReader.clearSearch();
+      },
+
+      runReaderFind: async function () {
+        const inp = document.getElementById('inpReaderFind');
+        const cnt = document.getElementById('readerFindCount');
+        const q = (inp.value || '').trim();
+        if (!q) {
+          PdfJsReader.clearSearch();
+          cnt.textContent = '';
+          return;
+        }
+        cnt.textContent = '…';
+        let res = null;
+        try {
+          res = await PdfJsReader.search(q);
+        } catch (err) {
+          console.warn('Tìm trong PDF:', err);
+          cnt.textContent = '0';
+          return;
+        }
+        if (!res) return;
+        cnt.textContent = res.total ? `${res.index}/${res.total}` : '0';
+      },
+
+      stepReaderFind: function (delta) {
+        const res = PdfJsReader.stepSearch(delta);
+        const cnt = document.getElementById('readerFindCount');
+        if (cnt) cnt.textContent = res.total ? `${res.index}/${res.total}` : '0';
+      },
+
+      jumpToPaperPage: async function (paperId, pageNum) {
+        const n = Math.floor(Number(pageNum) || 0);
+        if (n < 1) return;
+        const paper = this.state.papers.find(p => p.id === paperId);
+        if (!paper || !paper.pdf_file) {
+          this.showToast('Tài liệu này chưa gắn tệp PDF.', '');
+          return;
+        }
+        if (AppUtils.getFileExt(paper.pdf_file) !== 'pdf') {
+          await this.openPaperPdf(paperId);
+          return;
+        }
+        // Nếu đang mở sẵn đúng bài bằng PDF.js → nhảy trang tức thì
+        if (this.state.readerOpen && this.state.readerPaperId === paperId && PdfJsReader.isActive()) {
+          this.setReaderMobilePane('doc');
+          PdfJsReader.goToPage(n, true);
+          return;
+        }
+        // Nếu đang ở chế độ trình xem mặc định (iframe native) → chuyển sang PDF.js hoặc mở kèm #page=N
+        if (this.state.readerOpen && this.state.readerPaperId === paperId && this.state.readerBlobUrl) {
+          const iframe = document.querySelector('#readerStage iframe.reader-iframe');
+          if (iframe) {
+            this.setReaderMobilePane('doc');
+            iframe.src = `${this.state.readerBlobUrl}#page=${n}`;
+            return;
+          }
+        }
+        await this.openPaperPdf(paperId, n);
+        if (this.state.readerOpen && !PdfJsReader.isActive() && this.state.readerBlobUrl) {
+          const iframe = document.querySelector('#readerStage iframe.reader-iframe');
+          if (iframe) iframe.src = `${this.state.readerBlobUrl}#page=${n}`;
         }
       },
 

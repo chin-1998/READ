@@ -1,10 +1,10 @@
-/* Research Hub PWA Service Worker (v6.5.1)
+/* Research Hub PWA Service Worker (v6.6.1)
  * Lưu bộ nhớ đệm vỏ ứng dụng để mở tức thì; luôn bỏ qua cache với Google API & Crossref.
  */
 // Mọi cache của Research Hub đều mang tiền tố này. Các app khác cùng origin (vd. <tên>.github.io)
 // có cache riêng — Research Hub không được đụng vào.
 const CACHE_PREFIX = 'research-hub-shell-';
-const CACHE_NAME = CACHE_PREFIX + 'v6.5.1';
+const CACHE_NAME = CACHE_PREFIX + 'v6.6.1';
 const SHELL_ASSETS = [
   './',
   './index.html',

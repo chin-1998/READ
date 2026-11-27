@@ -21,6 +21,7 @@ Thiếu danh sách từ riêng tư thì KHÔNG báo "sạch" (v6.4.1):
   - pre-push: chặn đẩy cho tới khi có .git/rh-private-words.txt.
   - pre-commit: chỉ cảnh báo (commit vẫn nằm trên máy).
 """
+import hashlib
 import os
 import re
 import struct
@@ -31,10 +32,17 @@ import unicodedata
 # ---------------------------------------------------------------------------
 # 1. DANH SÁCH TRẮNG
 # ---------------------------------------------------------------------------
-# Vỏ ứng dụng — đúng 6 file này được xuất bản lên GitHub Pages
+# Vỏ ứng dụng — đúng 8 file này được xuất bản lên GitHub Pages
 SHELL_FILES = {
     'index.html', 'manifest.webmanifest', 'sw.js',
     'icon.svg', 'icon-192.png', 'icon-512.png',
+    'pdf.min.js', 'pdf.worker.min.js',
+}
+# Thư viện bên ngoài (PDF.js 6.5.438, Apache-2.0) — chỉ chấp nhận đúng bản đã kiểm duyệt.
+# Đổi phiên bản: dựng lại, kiểm thử, rồi cập nhật mã băm ở đây.
+VENDOR_SHA256 = {
+    'pdf.min.js': '26caea874af02d60f545c46555e455aef637f64571c11ab4d9fd9b4227c5febc',
+    'pdf.worker.min.js': 'f1928970db65c658e056ceb4e85ddd789d057fa0caff9817f3f2384b428f00f6',
 }
 # File được phép nằm trong repo nhưng KHÔNG xuất bản
 # CHANGELOG.md và HUONG_DAN_PWA.md mô tả chi tiết dự án nên CHỈ để ở máy, không đưa vào repo (v6.4).
@@ -48,7 +56,7 @@ REPO_FILES = {
 ALLOWED = SHELL_FILES | REPO_FILES
 
 # Giới hạn dung lượng (byte) — file kho thường lớn bất thường (PDF, ảnh hình vẽ…)
-SIZE_LIMIT = {'index.html': 3 * 1024 * 1024}
+SIZE_LIMIT = {'index.html': 3 * 1024 * 1024, 'pdf.min.js': 1024 * 1024, 'pdf.worker.min.js': 2 * 1024 * 1024}
 DEFAULT_SIZE_LIMIT = 300 * 1024
 
 # Tên thư mục / đuôi tệp của kho dữ liệu — báo lý do rõ ràng nếu bị chặn
@@ -182,6 +190,11 @@ def check_content(path, data):
     limit = SIZE_LIMIT.get(p, DEFAULT_SIZE_LIMIT)
     if len(data) > limit:
         errs.append(f'dung lượng {len(data) // 1024} KB vượt giới hạn {limit // 1024} KB')
+    vendor_ok = False
+    if p in VENDOR_SHA256:
+        vendor_ok = hashlib.sha256(data).hexdigest() == VENDOR_SHA256[p]
+        if not vendor_ok:
+            errs.append('khác bản PDF.js đã kiểm duyệt (mã băm SHA-256 không khớp) — không được sửa tay thư viện')
     if p.endswith('.png'):
         return errs + check_png(data)
     try:
@@ -197,7 +210,8 @@ def check_content(path, data):
         if m:
             line = text.count('\n', 0, m.start()) + 1
             errs.append(f'dòng {line}: {label}')
-    for m in EMAIL_RE.finditer(text):
+    # Thư viện đúng mã băm là bản gốc của Mozilla → bỏ qua dò email (bảng mã nén trong đó trông giống email)
+    for m in ([] if vendor_ok else EMAIL_RE.finditer(text)):
         email = m.group(0)
         if EMAIL_OK.search(email):
             continue

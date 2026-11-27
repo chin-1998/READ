@@ -10,6 +10,8 @@
 !/icon.svg
 !/icon-192.png
 !/icon-512.png
+!/pdf.min.js
+!/pdf.worker.min.js
 
 # Tài liệu & tiện ích (nằm trong repo, không xuất bản). CHANGELOG/HƯỚNG DẪN chỉ để ở máy.
 !/start_local.bat
