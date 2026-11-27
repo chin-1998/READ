@@ -13,7 +13,7 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Crect x='3' y='2.5' width='12' height='2.6' rx='1' fill='%239b1c1c' opacity='.45'/%3E%3Crect x='2' y='6.6' width='14' height='2.6' rx='1' fill='%239b1c1c' opacity='.72'/%3E%3Crect x='1' y='10.7' width='16' height='4.8' rx='1.2' fill='%239b1c1c'/%3E%3C/svg%3E" />
-  <title>Research Hub — Quản lý tài liệu khoa học (PWA v6.6.1)</title>
+  <title>Research Hub — Quản lý tài liệu khoa học (PWA v6.6.2)</title>
   <script>
     /* Chọn nền sáng/tối trước khi vẽ trang (tránh nháy màu). Chưa chọn → theo hệ điều hành. */
     (function () {
@@ -2999,41 +2999,85 @@
       overflow: hidden;
     }
 
-    .pdfjs-text-layer {
+    /* v6.6.2: lớp chữ dựng bằng TextLayer của PDF.js (khớp vị trí/bề rộng chữ thật); CSS theo pdf_viewer.css của PDF.js (Apache-2.0) */
+    .pdfjs-page {
+      --user-unit: 1;
+      --total-scale-factor: calc(var(--scale-factor, 1) * var(--user-unit));
+      --scale-round-x: 1px;
+      --scale-round-y: 1px;
+    }
+    .textLayer {
+      color-scheme: only light;
       position: absolute;
+      text-align: initial;
       inset: 0;
-      overflow: hidden;
+      overflow: clip;
+      opacity: 1;
       line-height: 1;
+      letter-spacing: normal;
+      word-spacing: normal;
+      -webkit-text-size-adjust: none;
       text-size-adjust: none;
       forced-color-adjust: none;
       transform-origin: 0 0;
-      z-index: 2;
+      caret-color: CanvasText;
+      z-index: 0;
+      --min-font-size: 1;
+      --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+      --min-font-size-inv: calc(1 / var(--min-font-size));
     }
-
-    .pdfjs-text-layer span {
+    .textLayer :is(span, br) {
+      color: transparent;
       position: absolute;
       white-space: pre;
-      color: transparent;
       cursor: text;
       transform-origin: 0% 0%;
-      user-select: text;
       -webkit-user-select: text;
+      user-select: text;
     }
-
-    .pdfjs-text-layer span::selection {
-      background: rgba(47, 111, 214, 0.30);
+    .textLayer > :not(.markedContent),
+    .textLayer .markedContent span:not(.markedContent) {
+      z-index: 1;
+      --font-height: 0;
+      font-size: calc(var(--text-scale-factor) * var(--font-height));
+      --scale-x: 1;
+      --rotate: 0deg;
+      transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+    }
+    .textLayer .markedContent {
+      display: contents;
+    }
+    .textLayer .highlight {
+      margin: -1px;
+      padding: 1px;
+      background-color: rgba(245, 158, 11, 0.40);
+      border-radius: 3px;
+    }
+    .textLayer .highlight.appended {
+      position: initial;
+    }
+    .textLayer .highlight.selected {
+      background-color: rgba(155, 28, 28, 0.42);
+      box-shadow: 0 0 0 1.5px rgba(155, 28, 28, 0.75);
+    }
+    .textLayer ::selection {
+      background: rgba(47, 111, 214, 0.32);
       color: transparent;
     }
-
-    .pdfjs-text-layer span.pdfjs-hit {
-      background: rgba(245, 158, 11, 0.36);
-      border-radius: 2px;
+    .textLayer br::selection {
+      background: transparent;
     }
-
-    .pdfjs-text-layer span.pdfjs-hit-cur {
-      background: rgba(155, 28, 28, 0.42);
-      box-shadow: 0 0 0 1.5px rgba(155, 28, 28, 0.75);
-      border-radius: 2px;
+    .textLayer .endOfContent {
+      display: block;
+      position: absolute;
+      inset: 100% 0 0;
+      z-index: 0;
+      cursor: default;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    .textLayer.selecting .endOfContent {
+      top: 0;
     }
 
     .pdfjs-page.page-flash {
@@ -3250,7 +3294,7 @@
           <rect x="1" y="10.7" width="16" height="4.8" rx="1.2" fill="var(--accent-ink)"/>
         </svg>
         <strong>Research Hub</strong>
-        <span class="badge-phase">v6.6.1</span>
+        <span class="badge-phase">v6.6.2</span>
       </div>
 
       <!-- NÚT CHUYỂN KHO GỐC -->
@@ -5835,14 +5879,24 @@
               await this._idbPut(this.IDB_WS_LIST_KEY, localList);
             }
           }
-          localList = localList.map(w => ({ ...w, kind: 'local' }));
+          // v6.6.2: tự dọn bản ghi không có thư mục cục bộ hoặc kho Google Drive bị ghi lẫn vào danh sách kho PC (bản cũ)
+          const cleaned = localList.filter(w => w && w.handle && !String(w.key || '').startsWith('gdrive_'));
+          if (cleaned.length !== localList.length) {
+            await this._idbPut(this.IDB_WS_LIST_KEY, cleaned);
+          }
+          localList = cleaned.map(w => ({ ...w, kind: 'local' }));
         }
         const cloudList = GDriveCloud.getSavedCloudWorkspaces().map(w => ({ ...w, kind: 'gdrive' }));
         return [...localList, ...cloudList].sort((a, b) => (b.lastOpened || '').localeCompare(a.lastOpened || ''));
       },
 
       _registerWorkspaceHandle: async function (handle) {
-        const list = await this.getSavedWorkspaces();
+        // v6.6.2: chỉ làm việc trên danh sách kho PC (trước đây ghi cả danh sách gộp PC + Drive → kho Drive hiện thành dòng "PC" trùng)
+        await this.getSavedWorkspaces();   // chuyển kho từ bản rất cũ (khóa rootDirectory) và dọn bản ghi thừa trước
+        const raw = await this._idbGet(this.IDB_WS_LIST_KEY);
+        const list = Array.isArray(raw)
+          ? raw.filter(w => w && w.handle && !String(w.key || '').startsWith('gdrive_'))
+          : [];
         let existing = null;
         for (const item of list) {
           try {
@@ -5856,10 +5910,12 @@
         if (existing) {
           existing.name = handle.name;
           existing.handle = handle;
+          existing.kind = 'local';
           existing.lastOpened = now;
         } else {
           existing = {
             key: 'ws_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+            kind: 'local',
             name: handle.name,
             handle: handle,
             lastOpened: now
@@ -8161,6 +8217,7 @@
           p.task = null;
           if (session !== this._session || !this.scroller) { this._freeCanvas(canvas); return; }
           if (p.canvas) this._freeCanvas(p.canvas);
+          this._dropTextLayer(p);
           p.canvas = canvas;
           p.renderedScale = renderScale;
           p.el.textContent = '';
@@ -8185,65 +8242,154 @@
       _release: function (p) {
         if (p.task) { try { p.task.cancel(); } catch {} p.task = null; }
         if (p.canvas) { this._freeCanvas(p.canvas); p.canvas = null; }
+        this._dropTextLayer(p);
         p.renderedScale = 0;
         p.el.classList.remove('rendered', 'failed');
         p.el.textContent = '';
       },
 
+      // v6.6.2: dùng TextLayer có sẵn trong PDF.js — đo chữ bằng phông thật, co giãn bề rộng (scaleX) và đặt theo đường chân chữ,
+      // nên vùng bôi đen/tô sáng trùng chữ trên trang. Chữ chỉ đặt bằng textContent (không HTML).
       _renderTextLayer: async function (p, cssScale, session) {
-        if (!this.doc || !p.page || !window.pdfjsLib) return;
+        const lib = window.pdfjsLib;
+        if (!this.doc || !p.page || !lib || typeof lib.TextLayer !== 'function') return;
         try {
           if (!p.textContent) {
             p.textContent = await p.page.getTextContent();
           }
           if (session !== this._session || !p.canvas || !p.el.isConnected) return;
-          const oldLayer = p.el.querySelector('.pdfjs-text-layer');
-          if (oldLayer) oldLayer.remove();
+          this._dropTextLayer(p);
+          p.el.style.setProperty('--scale-factor', String(cssScale));
+          const div = document.createElement('div');
+          div.className = 'textLayer pdfjs-text-layer';
+          const tl = new lib.TextLayer({ textContentSource: p.textContent, container: div, viewport: p.page.getViewport({ scale: cssScale }) });
+          p.textLayerTask = tl;
+          await tl.render();
+          if (session !== this._session || p.textLayerTask !== tl || !p.canvas || !p.el.isConnected) return;
+          const end = document.createElement('div');
+          end.className = 'endOfContent';
+          div.append(end);
+          p.el.appendChild(div);
+          p.textLayerDiv = div;
+          p.textDivs = tl.textDivs;
+          p.textStrs = tl.textContentItemsStr;
+          this._registerTextLayer(div, end);
+          this._applyHighlights(p);
+        } catch (err) {
+          if (err && /Abort|Cancel/i.test(err.name || '')) return;
+          console.warn('PDF.js: không dựng được lớp chữ trang ' + p.num, err);
+        }
+      },
 
-          const cssVp = p.page.getViewport({ scale: cssScale });
-          const layer = document.createElement('div');
-          layer.className = 'pdfjs-text-layer';
-          const Util = window.pdfjsLib.Util;
-          const items = (p.textContent && p.textContent.items) || [];
-          const frag = document.createDocumentFragment();
-          const q = (this._searchQuery || '').toLowerCase();
+      _dropTextLayer: function (p) {
+        if (p.textLayerTask) { try { p.textLayerTask.cancel(); } catch {} p.textLayerTask = null; }
+        if (p.textLayerDiv) {
+          this._textLayers.delete(p.textLayerDiv);
+          p.textLayerDiv.remove();
+          p.textLayerDiv = null;
+        }
+        p.textDivs = null;
+        p.textStrs = null;
+      },
 
-          // v6.6.1: chèn <br> giữa các dòng (PDF báo hasEOL, hoặc đường chân chữ đổi) để chép nhiều dòng không dính chữ
-          let lastBase = null, lastH = 0, needBreak = false;
-          const addBreak = () => { if (frag.lastChild && frag.lastChild.nodeName !== 'BR') frag.appendChild(document.createElement('br')); };
-          for (let i = 0; i < items.length; i++) {
-            const it = items[i];
-            if (!it) continue;
-            if (!it.str) { if (it.hasEOL) needBreak = true; continue; }
-            const tx = Util.transform(cssVp.transform, it.transform);
-            const fontHeight = Math.hypot(tx[2], tx[3]);
-            if (fontHeight < 2) continue;
-            if (needBreak || (lastBase !== null && Math.abs(tx[5] - lastBase) > Math.max(lastH, fontHeight) * 0.5)) addBreak();
-            needBreak = Boolean(it.hasEOL);
-            lastBase = tx[5];
-            lastH = fontHeight;
-            const angle = Math.atan2(tx[1], tx[0]);
-            const span = document.createElement('span');
-            span.textContent = it.str;
-            span.dataset.ti = String(i);
-            span.style.left = tx[4].toFixed(1) + 'px';
-            span.style.top = (tx[5] - fontHeight).toFixed(1) + 'px';
-            span.style.fontSize = fontHeight.toFixed(1) + 'px';
-            if (Math.abs(angle) > 0.01) {
-              span.style.transform = `rotate(${angle.toFixed(4)}rad)`;
+      // Bôi đen trên Safari/iPad: dời "endOfContent" sát chỗ đang kéo để vùng chọn không lan ra cả trang/cột khác (theo TextLayerBuilder của PDF.js)
+      _textLayers: new Map(),
+      _selBound: false,
+
+      _registerTextLayer: function (div, end) {
+        this._textLayers.set(div, end);
+        div.addEventListener('mousedown', () => div.classList.add('selecting'));
+        if (this._selBound) return;
+        this._selBound = true;
+        const layers = this._textLayers;
+        const reset = (endDiv, layer) => {
+          layer.append(endDiv);
+          endDiv.style.width = '';
+          endDiv.style.height = '';
+          endDiv.style.userSelect = '';
+          layer.classList.remove('selecting');
+        };
+        let pointerDown = false;
+        let prevRange = null;
+        document.addEventListener('pointerdown', () => { pointerDown = true; });
+        document.addEventListener('pointerup', () => { pointerDown = false; layers.forEach(reset); });
+        window.addEventListener('blur', () => { pointerDown = false; layers.forEach(reset); });
+        document.addEventListener('keyup', () => { if (!pointerDown) layers.forEach(reset); });
+        document.addEventListener('selectionchange', () => {
+          if (!layers.size) return;
+          const sel = document.getSelection();
+          if (!sel || sel.rangeCount === 0) { layers.forEach(reset); prevRange = null; return; }
+          const active = new Set();
+          for (let i = 0; i < sel.rangeCount; i++) {
+            const r = sel.getRangeAt(i);
+            if (r.collapsed && !pointerDown) continue;
+            for (const layer of layers.keys()) {
+              if (!active.has(layer) && r.intersectsNode(layer)) active.add(layer);
             }
-            if (q && it.str.toLowerCase().includes(q)) {
-              span.classList.add('pdfjs-hit');
-              const active = this._searchMatches[this._searchIdx];
-              if (active && active.pageNum === p.num && active.itemIdx === i) {
-                span.classList.add('pdfjs-hit-cur');
-              }
-            }
-            frag.appendChild(span);
           }
-          layer.appendChild(frag);
-          p.el.appendChild(layer);
-        } catch {}
+          for (const [layer, endDiv] of layers) {
+            if (active.has(layer)) layer.classList.add('selecting');
+            else reset(endDiv, layer);
+          }
+          if (!active.size) { prevRange = null; return; }
+          const range = sel.getRangeAt(0);
+          const modifyStart = prevRange && (range.compareBoundaryPoints(Range.END_TO_END, prevRange) === 0 ||
+            range.compareBoundaryPoints(Range.START_TO_END, prevRange) === 0);
+          let anchor = modifyStart ? range.startContainer : range.endContainer;
+          if (anchor.nodeType === Node.TEXT_NODE) anchor = anchor.parentNode;
+          if (anchor && anchor.classList && anchor.classList.contains('highlight')) anchor = anchor.parentNode;
+          if (anchor && !modifyStart && range.endOffset === 0) {
+            do {
+              while (anchor && !anchor.previousSibling) anchor = anchor.parentNode;
+              anchor = anchor && anchor.previousSibling;
+            } while (anchor && !anchor.childNodes.length);
+          }
+          const layer = anchor && anchor.parentElement && anchor.parentElement.closest('.textLayer');
+          const endDiv = layer && layers.get(layer);
+          if (endDiv && anchor.parentElement) {
+            endDiv.style.width = layer.style.width;
+            endDiv.style.height = layer.style.height;
+            endDiv.style.userSelect = 'text';
+            anchor.parentElement.insertBefore(endDiv, modifyStart ? anchor : anchor.nextSibling);
+          }
+          prevRange = range.cloneRange();
+        });
+      },
+
+      // Tô đúng đoạn chữ khớp (không tô cả mẩu chữ); kết quả đang chọn tô đậm
+      _applyHighlights: function (p) {
+        if (!p.textDivs || !p.textStrs) return;
+        const ql = (this._searchQuery || '').toLowerCase();
+        const active = this._searchMatches[this._searchIdx] || null;
+        p.textDivs.forEach((div, i) => {
+          const str = p.textStrs[i] || '';
+          const low = str.toLowerCase();
+          const hit = Boolean(ql) && low.includes(ql);
+          if (!hit) {
+            if (div._rhHl) { div.textContent = str; div._rhHl = false; }
+            return;
+          }
+          const cur = Boolean(active && active.pageNum === p.num && active.itemIdx === i);
+          div.textContent = '';
+          if (low.length !== str.length) {
+            const m = document.createElement('span');
+            m.className = 'highlight appended' + (cur ? ' selected' : '');
+            m.textContent = str;
+            div.append(m);
+          } else {
+            let pos = 0, k;
+            while ((k = low.indexOf(ql, pos)) !== -1) {
+              if (k > pos) div.append(str.slice(pos, k));
+              const m = document.createElement('span');
+              m.className = 'highlight appended' + (cur ? ' selected' : '');
+              m.textContent = str.slice(k, k + ql.length);
+              div.append(m);
+              pos = k + ql.length;
+            }
+            if (pos < str.length) div.append(str.slice(pos));
+          }
+          div._rhHl = true;
+        });
       },
 
       search: async function (rawQuery) {
@@ -8308,18 +8454,7 @@
       },
 
       _refreshSearchHighlights: function () {
-        const ql = (this._searchQuery || '').toLowerCase();
-        const active = this._searchMatches[this._searchIdx] || null;
-        this.pages.forEach(p => {
-          const layer = p.el.querySelector('.pdfjs-text-layer');
-          if (!layer) return;
-          layer.querySelectorAll('span').forEach(sp => {
-            const hit = Boolean(ql && sp.textContent.toLowerCase().includes(ql));
-            sp.classList.toggle('pdfjs-hit', hit);
-            const isCur = Boolean(hit && active && active.pageNum === p.num && Number(sp.dataset.ti) === active.itemIdx);
-            sp.classList.toggle('pdfjs-hit-cur', isCur);
-          });
-        });
+        this.pages.forEach(p => this._applyHighlights(p));
       },
 
       _updateIndicator: function () {
@@ -8377,8 +8512,10 @@
         this.pages.forEach(p => {
           if (p.task) { try { p.task.cancel(); } catch {} }
           if (p.canvas) this._freeCanvas(p.canvas);
+          this._dropTextLayer(p);
           if (p.page) { try { p.page.cleanup(); } catch {} }
         });
+        this._textLayers.clear();
         this.pages = [];
         if (this.loadingTask) { try { this.loadingTask.destroy(); } catch {} this.loadingTask = null; }
         this.doc = null;
