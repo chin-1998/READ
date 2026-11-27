@@ -2,10 +2,10 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="color-scheme" content="light dark" />
   <!-- v6.3.1: Chỉ cho app nạp code từ chính nó + Google Identity, và chỉ gửi dữ liệu tới Google Drive API, Crossref, Open Library -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://accounts.google.com https://*.googleusercontent.com https://*.gstatic.com; connect-src 'self' https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com https://api.crossref.org https://openlibrary.org; frame-src https://accounts.google.com; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; object-src 'self' blob:; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://accounts.google.com https://*.googleusercontent.com https://*.gstatic.com; connect-src 'self' https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com https://api.crossref.org https://openlibrary.org; frame-src 'self' blob: https://accounts.google.com; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; object-src 'self' blob:; base-uri 'self'; form-action 'self'" />
   <meta name="theme-color" content="#9b1c1c" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -13,7 +13,7 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Crect x='3' y='2.5' width='12' height='2.6' rx='1' fill='%239b1c1c' opacity='.45'/%3E%3Crect x='2' y='6.6' width='14' height='2.6' rx='1' fill='%239b1c1c' opacity='.72'/%3E%3Crect x='1' y='10.7' width='16' height='4.8' rx='1.2' fill='%239b1c1c'/%3E%3C/svg%3E" />
-  <title>Research Hub — Quản lý tài liệu khoa học (PWA v6.4.1)</title>
+  <title>Research Hub — Quản lý tài liệu khoa học (PWA v6.5.1)</title>
   <script>
     /* Chọn nền sáng/tối trước khi vẽ trang (tránh nháy màu). Chưa chọn → theo hệ điều hành. */
     (function () {
@@ -1262,6 +1262,7 @@
     }
 
     .note-save-state.dirty { color: var(--warn); }
+    .note-draft-bar { background: color-mix(in srgb, var(--accent, #9b1c1c) 7%, var(--surface, #fff)); }
     .note-save-state.saving { color: var(--info); }
     .note-save-state.error { color: var(--danger); }
 
@@ -2444,6 +2445,501 @@
       line-height: 1.55;
       margin-top: 6px;
     }
+
+    /* ==========================================================================
+     * v6.5 — Split-View đọc PDF/ảnh, tối ưu cảm ứng iPadOS, gia hạn phiên & đệm offline
+     * ========================================================================== */
+    .topbar {
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-left: calc(12px + env(safe-area-inset-left, 0px));
+      padding-right: calc(12px + env(safe-area-inset-right, 0px));
+      height: calc(var(--topbar-h) + env(safe-area-inset-top, 0px));
+    }
+
+    .workspace-layout {
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    .sidebar {
+      padding-left: calc(10px + env(safe-area-inset-left, 0px));
+      padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .table-wrapper,
+    .peek-body,
+    .note-preview,
+    .modal-body {
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .toast-container {
+      bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+      right: calc(18px + env(safe-area-inset-right, 0px));
+    }
+
+    .modal-overlay {
+      padding: calc(16px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px));
+    }
+
+    button, .filter-item, .tag-pill, .mx-cell, .paper-row {
+      touch-action: manipulation;
+    }
+
+    @keyframes rh-spin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    .ic.spinning {
+      animation: rh-spin 0.9s linear infinite;
+    }
+
+    .sync-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 26px;
+      padding: 0 9px;
+      border-radius: 99px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--info-soft);
+      color: var(--info);
+      border: 1px solid var(--info-line);
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .sync-pill.warn {
+      background: var(--warn-soft);
+      color: var(--warn);
+      border-color: var(--warn-line);
+    }
+
+    .sync-pill.danger {
+      background: var(--danger-soft);
+      color: var(--danger);
+      border-color: var(--danger-line);
+    }
+
+    .session-banner {
+      background: var(--info-soft);
+      border-bottom: 1px solid var(--info-line);
+      color: var(--info);
+      padding: 7px 16px;
+      padding-left: calc(16px + env(safe-area-inset-left, 0px));
+      padding-right: calc(16px + env(safe-area-inset-right, 0px));
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+
+    .session-banner.warn {
+      background: var(--warn-soft);
+      border-bottom-color: var(--warn-line);
+      color: var(--warn);
+    }
+
+    .session-banner.danger {
+      background: var(--danger-soft);
+      border-bottom-color: var(--danger-line);
+      color: var(--danger);
+    }
+
+    .session-banner-msg {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .session-banner-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .ws-cache-pill {
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 99px;
+      background: var(--ok-soft);
+      color: var(--ok);
+      border: 1px solid var(--ok-line);
+      flex-shrink: 0;
+    }
+
+    /* ===== SPLIT-VIEW READER (PC & iPad) ===== */
+    .workspace-layout.reading-mode .main-canvas {
+      display: none;
+    }
+
+    .reader-pane {
+      flex: 1 1 56%;
+      min-width: 280px;
+      display: flex;
+      flex-direction: column;
+      background: var(--surface-2);
+      min-height: 0;
+      position: relative;
+    }
+
+    .workspace-layout.reading-mode.reader-full .reader-pane {
+      flex: 1 1 100%;
+    }
+
+    .workspace-layout.reading-mode.reader-full .reader-splitter,
+    .workspace-layout.reading-mode.reader-full .quick-peek {
+      display: none;
+    }
+
+    .workspace-layout.reading-mode .quick-peek {
+      position: static;
+      width: auto;
+      flex: 1 1 44%;
+      min-width: 300px;
+      max-width: none;
+      box-shadow: none;
+      transition: none;
+    }
+
+    .reader-splitter {
+      width: 8px;
+      cursor: col-resize;
+      background: var(--surface-2);
+      border-left: 1px solid var(--border);
+      border-right: 1px solid var(--border);
+      flex-shrink: 0;
+      position: relative;
+      touch-action: none;
+      user-select: none;
+    }
+
+    .reader-splitter::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 2px;
+      height: 36px;
+      border-radius: 2px;
+      background: var(--border-strong);
+    }
+
+    .reader-splitter:hover,
+    .reader-splitter.dragging {
+      background: var(--accent-soft);
+    }
+
+    .reader-splitter:hover::after,
+    .reader-splitter.dragging::after {
+      background: var(--accent-ink);
+    }
+
+    .reader-toolbar {
+      min-height: 44px;
+      padding: 4px 10px 4px 14px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+
+    .reader-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1;
+    }
+
+    .reader-title {
+      font-family: var(--font-serif);
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .reader-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+
+    .reader-zoom-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding-right: 4px;
+      margin-right: 2px;
+      border-right: 1px solid var(--border);
+    }
+
+    .reader-zoom-val {
+      font-size: 12px;
+      min-width: 40px;
+      text-align: center;
+      color: var(--text-2);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .reader-mobile-switch {
+      display: none;
+      padding: 2px;
+      border-radius: var(--r);
+      background: var(--surface-3);
+      gap: 2px;
+    }
+
+    .reader-mobile-switch button {
+      height: 28px;
+      padding: 0 10px;
+      white-space: nowrap;
+      border: none;
+      border-radius: var(--r-sm);
+      background: transparent;
+      color: var(--text-2);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .reader-mobile-switch button.active {
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 1px 2px rgba(18, 24, 33, 0.12);
+    }
+
+    .reader-stage {
+      flex: 1;
+      min-height: 0;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background: var(--surface-3);
+    }
+
+    .reader-iframe {
+      width: 100%;
+      height: 100%;
+      border: none;
+      background: #ffffff;
+      flex: 1;
+    }
+
+    .reader-img-scroll {
+      flex: 1;
+      overflow: auto;
+      display: flex;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 16px;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .reader-img {
+      max-width: 100%;
+      height: auto;
+      border-radius: var(--r-sm);
+      box-shadow: var(--shadow-pop);
+      transform-origin: top center;
+      background: #ffffff;
+    }
+
+    .reader-state-box {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 28px;
+      text-align: center;
+      color: var(--text-2);
+    }
+
+    .reader-state-box p {
+      max-width: 44ch;
+      line-height: 1.55;
+    }
+
+    .reader-ipad-bar {
+      padding: 6px 14px;
+      font-size: 12px;
+      color: var(--text-2);
+      background: var(--surface-2);
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    /* Màn hình hẹp / iPad dọc khi đang mở trình đọc: chuyển 1 chạm giữa Tài liệu & Ghi chú */
+    .ws-drop-cache { border-top: 1px solid var(--border); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+    .ws-cache-toggle { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; color: var(--text-2); line-height: 1.4; cursor: pointer; }
+    .ws-cache-toggle input { margin-top: 2px; flex: 0 0 auto; }
+    .ws-drop-cache .btn { align-self: flex-start; }
+
+    @media (max-width: 860px) {
+      .workspace-layout.reading-mode {
+        flex-direction: column;
+      }
+      .workspace-layout.reading-mode .reader-splitter {
+        display: none;
+      }
+      .workspace-layout.reading-mode .reader-pane {
+        flex: 1 1 100%;
+        min-width: 0;
+        width: 100%;
+      }
+      .workspace-layout.reading-mode .quick-peek {
+        flex: 1 1 100%;
+        min-width: 0;
+        width: 100%;
+        border-left: none;
+      }
+      .workspace-layout.reading-mode .reader-mobile-switch {
+        display: inline-flex;
+      }
+      .workspace-layout.reading-mode:not(.reader-mobile-notes) .quick-peek {
+        display: none;
+      }
+      .workspace-layout.reading-mode.reader-mobile-notes .reader-pane .reader-stage,
+      .workspace-layout.reading-mode.reader-mobile-notes .reader-pane .reader-ipad-bar {
+        display: none;
+      }
+      .workspace-layout.reading-mode.reader-mobile-notes .reader-pane {
+        flex: 0 0 auto;
+      }
+      .workspace-layout.reading-mode .btn-reader-full-only {
+        display: none;
+      }
+      /* v6.5.1: khung hẹp chỉ giữ một nút ✕ (đóng trình đọc) — tránh hai nút ✕ chồng nhau */
+      .workspace-layout.reading-mode #btnClosePeek {
+        display: none;
+      }
+    }
+
+    /* Tối ưu cảm ứng (iPad / máy tính bảng) */
+    @media (pointer: coarse) {
+      .btn-icon {
+        width: 38px;
+        height: 38px;
+      }
+      .status-btn {
+        height: 36px;
+        padding: 0 10px;
+      }
+      .filter-item {
+        min-height: 38px;
+        padding: 6px 10px;
+      }
+      .folder-actions,
+      .row-actions {
+        display: inline-flex;
+        opacity: 1;
+      }
+      .folder-mini-btn {
+        width: 32px;
+        height: 32px;
+      }
+      .nt-btn {
+        height: 34px;
+        min-width: 34px;
+        padding: 0 9px;
+      }
+      .peek-tab {
+        padding: 10px 12px;
+      }
+      .view-btn {
+        height: 34px;
+        padding: 0 12px;
+      }
+      .folder-toggle-chip {
+        height: 34px;
+        padding: 0 12px 0 10px;
+      }
+      .mx-cell {
+        min-height: 40px;
+        padding: 10px 11px;
+      }
+      .mx-input {
+        min-height: 40px;
+        font-size: 16px;
+      }
+      .param-row input {
+        height: 38px;
+        font-size: 15px;
+      }
+      .reader-splitter {
+        width: 14px;
+      }
+
+      /* v6.5.1: vùng chạm tối thiểu 40 px cho mọi nút/ô nhập đang hiện trên màn hình cảm ứng */
+      .btn, .btn-sm, .btn-link,
+      .reader-mobile-switch button,
+      .read-step,
+      .view-btn,
+      .folder-toggle-chip {
+        min-height: 40px;
+      }
+      .btn-link {
+        display: inline-flex;
+        align-items: center;
+        padding: 0 6px;
+      }
+      .btn-icon {
+        width: 40px;
+        height: 40px;
+      }
+      .folder-mini-btn {
+        width: 40px;
+        height: 40px;
+      }
+      .filter-item {
+        min-height: 40px;
+      }
+      #btnWorkspaceSwitcher,
+      #btnReaderOpenTab {
+        min-height: 40px;
+        min-width: 40px;
+      }
+      .nt-btn {
+        height: 40px;
+        min-width: 40px;
+      }
+      .reader-mobile-switch button {
+        height: 40px;
+        padding: 0 14px;
+      }
+      /* Safari iPad tự phóng to trang khi chạm vào ô chữ < 16 px — giữ 16 px để không bị giật zoom */
+      input[type="text"], input[type="search"], input[type="number"], input[type="email"],
+      input:not([type]), select, textarea {
+        min-height: 40px;
+        font-size: 16px;
+      }
+    }
   </style>
 </head>
 <body>
@@ -2501,7 +2997,7 @@
           <rect x="1" y="10.7" width="16" height="4.8" rx="1.2" fill="var(--accent-ink)"/>
         </svg>
         <strong>Research Hub</strong>
-        <span class="badge-phase">v6.4.1</span>
+        <span class="badge-phase">v6.5.1</span>
       </div>
 
       <!-- NÚT CHUYỂN KHO GỐC -->
@@ -2525,6 +3021,10 @@
               <svg class="ic"><use href="#i-logout"/></svg> Đăng xuất Google Drive
             </button>
           </div>
+          <div class="ws-drop-cache">
+            <label class="ws-cache-toggle"><input type="checkbox" id="chkOfflineCache" /> Lưu bản đệm để xem khi mất mạng (chỉ trên máy này)</label>
+            <button type="button" id="btnClearOfflineCache" class="btn btn-ghost btn-sm">Xóa bộ đệm trên máy này</button>
+          </div>
         </div>
       </div>
     </div>
@@ -2545,6 +3045,7 @@
     </div>
 
     <div class="topbar-right">
+      <span id="syncStatusPill" class="sync-pill hidden" role="status" aria-live="polite"></span>
       <button id="btnInstallPwa" class="btn btn-outline btn-sm hidden" title="Cài Research Hub thành ứng dụng riêng trên thiết bị này">
         <svg class="ic"><use href="#i-download"/></svg>
         <span class="btn-label-wide">Cài App</span>
@@ -2557,7 +3058,7 @@
         <svg class="ic"><use id="themeIconUse" href="#i-moon"/></svg>
       </button>
       <button id="btnRescan" class="btn btn-ghost" title="Đọc lại thay đổi mới từ Google Drive" disabled>
-        <svg class="ic"><use href="#i-sync"/></svg>
+        <svg id="rescanIcon" class="ic"><use href="#i-sync"/></svg>
         <span class="btn-label-wide">Đồng bộ</span>
       </button>
       <button id="btnBatchImport" class="btn btn-outline" title="Nhập nhiều bài báo, poster, sách, chương sách cùng lúc" aria-label="Nhập nhiều tài liệu" disabled>
@@ -2575,6 +3076,12 @@
   <div id="conflictBanner" class="conflict-banner hidden" role="alert">
     <span id="conflictMessage"></span>
     <button id="btnDismissConflict" class="btn-link">Đóng</button>
+  </div>
+
+  <!-- BĂNG TRẠNG THÁI PHIÊN GOOGLE DRIVE & CHẾ ĐỘ ĐỌC NGOẠI TUYẾN (v6.5) -->
+  <div id="sessionBanner" class="session-banner hidden" role="status" aria-live="polite">
+    <span id="sessionBannerMsg" class="session-banner-msg"></span>
+    <div id="sessionBannerActions" class="session-banner-actions"></div>
   </div>
 
   <!-- MÀN HÌNH KẾT NỐI KHO TÀI LIỆU (LOCAL PC HOẶC GOOGLE DRIVE RIÊNG) -->
@@ -2735,6 +3242,42 @@
         <div id="emptyState" class="empty-state hidden"></div>
       </div>
     </section>
+
+    <!-- TRÌNH ĐỌC PDF / ẢNH TÍCH HỢP (SPLIT-VIEW PC & iPad — v6.5) -->
+    <section id="readerPane" class="reader-pane hidden" aria-label="Trình đọc tài liệu">
+      <div class="reader-toolbar">
+        <div class="reader-title-wrap">
+          <div class="reader-mobile-switch" role="tablist" aria-label="Chuyển Tài liệu và Ghi chú">
+            <button type="button" id="btnReaderShowDoc" class="active" role="tab" aria-selected="true">Tài liệu</button>
+            <button type="button" id="btnReaderShowNotes" role="tab" aria-selected="false">Ghi chú &amp; Thông số</button>
+          </div>
+          <span id="readerTitle" class="reader-title"></span>
+        </div>
+        <div class="reader-actions">
+          <div id="readerZoomGroup" class="reader-zoom-group hidden">
+            <button type="button" id="btnReaderZoomOut" class="btn-icon" title="Thu nhỏ" aria-label="Thu nhỏ ảnh">−</button>
+            <span id="readerZoomVal" class="reader-zoom-val">100%</span>
+            <button type="button" id="btnReaderZoomIn" class="btn-icon" title="Phóng to" aria-label="Phóng to ảnh">+</button>
+            <button type="button" id="btnReaderZoomReset" class="btn btn-ghost btn-sm" title="Khớp khung">Vừa</button>
+          </div>
+          <button type="button" id="btnReaderToggleFull" class="btn btn-ghost btn-sm btn-reader-full-only" title="Đọc toàn màn hình / Chia đôi">Toàn màn hình</button>
+          <button type="button" id="btnReaderOpenTab" class="btn btn-outline btn-sm" title="Mở tệp ở tab trình duyệt riêng">
+            <svg class="ic"><use href="#i-external"/></svg><span class="btn-label-wide">Tab mới</span>
+          </button>
+          <a id="btnReaderOpenDrive" class="btn btn-outline btn-sm hidden" href="#" target="_blank" rel="noopener" style="text-decoration:none;" title="Mở trên ứng dụng Google Drive / PDF Expert (hỗ trợ Apple Pencil)">
+            <svg class="ic"><use href="#i-cloud"/></svg><span>Drive</span>
+          </a>
+          <button type="button" id="btnCloseReader" class="btn-icon" title="Đóng trình đọc (Esc)" aria-label="Đóng trình đọc">
+            <svg class="ic"><use href="#i-x"/></svg>
+          </button>
+        </div>
+      </div>
+      <div id="readerStage" class="reader-stage"></div>
+      <div id="readerIpadBar" class="reader-ipad-bar hidden">
+        <span>Trên Safari iPad, nếu cần cuộn nhiều trang hoặc ghi chú bằng Apple Pencil, bấm <strong>Drive</strong> hoặc <strong>Tab mới</strong>.</span>
+      </div>
+    </section>
+    <div id="readerSplitter" class="reader-splitter hidden" role="separator" aria-orientation="vertical" aria-label="Kéo để thay đổi độ rộng khung đọc và ghi chú" title="Kéo để đổi tỉ lệ (nháy đúp để đặt lại)"></div>
 
     <!-- NGĂN XEM NHANH & GHI CHÚ MARKDOWN -->
     <aside id="quickPeek" class="quick-peek hidden" aria-label="Xem nhanh bài báo">
@@ -4189,7 +4732,18 @@
         });
       },
 
-      signIn: async function (clientId, scope, promptMode) {
+      msUntilExpiry: function () {
+        if (!this.accessToken || !this.tokenExpiresAt) return 0;
+        return Math.max(0, this.tokenExpiresAt - Date.now());
+      },
+
+      renewSession: async function () {
+        const cid = this.getClientId();
+        if (!cid) throw new Error('Chưa cấu hình Google OAuth Client ID.');
+        return this.signIn(cid, this.getScope(), '', this.userEmail || '');
+      },
+
+      signIn: async function (clientId, scope, promptMode, loginHint) {
         const cid = String(clientId || this.getClientId()).trim();
         if (!cid) throw new Error('Hãy nhập Google OAuth Client ID trước khi đăng nhập.');
         if (location.protocol === 'file:') {
@@ -4202,6 +4756,8 @@
           const client = window.google.accounts.oauth2.initTokenClient({
             client_id: cid,
             scope: useScope,
+            // v6.5.1: GIS dùng login_hint (hint đã bị khai tử); chỉ gửi khi đúng là địa chỉ email
+            ...(loginHint && /^[^\s@]+@[^\s@]+$/.test(loginHint) ? { login_hint: loginHint } : {}),
             callback: (resp) => {
               if (resp && resp.error) {
                 reject(new Error('Đăng nhập Google thất bại: ' + (resp.error_description || resp.error)));
@@ -4560,6 +5116,236 @@
     };
 
     /* ==========================================================================
+     * MODULE 2c: OfflineCache — Bộ đệm đọc ngoại tuyến trên iPad & PC (IndexedDB)
+     *            Lưu bản chụp metadata/config và ghi chú .md để xem khi mất mạng
+     * ========================================================================== */
+    const OfflineCache = {
+      DB_NAME: 'ResearchHubOfflineCacheDB',
+      DB_VER: 2,
+      SNAP_STORE: 'snapshots',
+      NOTE_STORE: 'notes',
+      DRAFT_STORE: 'drafts',          // v6.5.1: bản nháp ghi chú chưa lưu lên kho (xóa ngay khi lưu thành công)
+      PREF_KEY: 'rh_offline_cache',   // 'off' = máy này không lưu bản đệm xem offline
+
+      isEnabled: function () {
+        try { return localStorage.getItem(this.PREF_KEY) !== 'off'; } catch { return true; }
+      },
+
+      setEnabled: function (on) {
+        try { localStorage.setItem(this.PREF_KEY, on ? 'on' : 'off'); } catch {}
+      },
+
+      _open: function () {
+        return new Promise((resolve, reject) => {
+          if (typeof indexedDB === 'undefined') {
+            reject(new Error('IndexedDB không khả dụng'));
+            return;
+          }
+          const req = indexedDB.open(this.DB_NAME, this.DB_VER);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(this.SNAP_STORE)) {
+              db.createObjectStore(this.SNAP_STORE, { keyPath: 'wsKey' });
+            }
+            if (!db.objectStoreNames.contains(this.NOTE_STORE)) {
+              db.createObjectStore(this.NOTE_STORE, { keyPath: 'key' });
+            }
+            if (!db.objectStoreNames.contains(this.DRAFT_STORE)) {
+              db.createObjectStore(this.DRAFT_STORE, { keyPath: 'key' });
+            }
+          };
+          req.onblocked = () => reject(new Error('IndexedDB đang bị một tab khác giữ — đóng các tab Research Hub khác rồi thử lại'));
+          req.onsuccess = () => {
+            const db = req.result;
+            db.onversionchange = () => db.close();   // nhường cho bản app mới nâng cấp cấu trúc / xóa bộ đệm
+            resolve(db);
+          };
+          req.onerror = () => reject(req.error);
+        });
+      },
+
+      saveSnapshot: async function (wsKey, meta) {
+        if (!wsKey || !this.isEnabled()) return;
+        try {
+          const db = await this._open();
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction(this.SNAP_STORE, 'readwrite');
+            tx.objectStore(this.SNAP_STORE).put({
+              wsKey,
+              name: meta.name || '',
+              kind: meta.kind || 'gdrive',
+              savedAt: new Date().toISOString(),
+              config: meta.config || { schema_version: 2, folders: [], presets: [] },
+              papers: meta.papers || []
+            });
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          });
+        } catch (err) {
+          console.warn('OfflineCache.saveSnapshot:', err);
+        }
+      },
+
+      getSnapshot: async function (wsKey) {
+        if (!wsKey) return null;
+        try {
+          const db = await this._open();
+          return await new Promise((resolve, reject) => {
+            const tx = db.transaction(this.SNAP_STORE, 'readonly');
+            const req = tx.objectStore(this.SNAP_STORE).get(wsKey);
+            req.onsuccess = () => resolve(req.result || null);
+            req.onerror = () => reject(req.error);
+          });
+        } catch {
+          return null;
+        }
+      },
+
+      listCachedKeys: async function () {
+        try {
+          const db = await this._open();
+          return await new Promise((resolve, reject) => {
+            const tx = db.transaction(this.SNAP_STORE, 'readonly');
+            const req = tx.objectStore(this.SNAP_STORE).getAllKeys();
+            req.onsuccess = () => resolve(new Set(req.result || []));
+            req.onerror = () => reject(req.error);
+          });
+        } catch {
+          return new Set();
+        }
+      },
+
+      saveNote: async function (wsKey, paperId, text) {
+        if (!wsKey || !paperId || !this.isEnabled()) return;
+        try {
+          const db = await this._open();
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction(this.NOTE_STORE, 'readwrite');
+            tx.objectStore(this.NOTE_STORE).put({
+              key: `${wsKey}::${paperId}`,
+              wsKey,
+              paperId,
+              text: String(text || ''),
+              savedAt: new Date().toISOString()
+            });
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          });
+        } catch (err) {
+          console.warn('OfflineCache.saveNote:', err);
+        }
+      },
+
+      getNote: async function (wsKey, paperId) {
+        if (!wsKey || !paperId) return null;
+        try {
+          const db = await this._open();
+          return await new Promise((resolve, reject) => {
+            const tx = db.transaction(this.NOTE_STORE, 'readonly');
+            const req = tx.objectStore(this.NOTE_STORE).get(`${wsKey}::${paperId}`);
+            req.onsuccess = () => resolve(req.result || null);
+            req.onerror = () => reject(req.error);
+          });
+        } catch {
+          return null;
+        }
+      },
+
+      _tx: async function (stores, mode, fn) {
+        const db = await this._open();
+        try {
+          return await new Promise((resolve, reject) => {
+            const tx = db.transaction(stores, mode);
+            let out;
+            Promise.resolve(fn(tx, (v) => { out = v; })).catch(reject);
+            tx.oncomplete = () => resolve(out);
+            tx.onerror = () => reject(tx.error);
+            tx.onabort = () => reject(tx.error);
+          });
+        } finally {
+          db.close();
+        }
+      },
+
+      /** Bản nháp: lưu mọi lúc (kể cả khi tắt bản đệm) vì là bản duy nhất của chữ chưa lưu; xóa ngay khi lưu xong */
+      saveDraft: async function (wsKey, paperId, text, baseHash) {
+        if (!wsKey || !paperId) return;
+        try {
+          await this._tx(this.DRAFT_STORE, 'readwrite', (tx) => {
+            tx.objectStore(this.DRAFT_STORE).put({
+              key: `${wsKey}::${paperId}`, wsKey, paperId,
+              text: String(text || ''), baseHash: baseHash || '', savedAt: new Date().toISOString()
+            });
+          });
+        } catch (err) {
+          console.warn('OfflineCache.saveDraft:', err);
+        }
+      },
+
+      getDraft: async function (wsKey, paperId) {
+        if (!wsKey || !paperId) return null;
+        try {
+          return await this._tx(this.DRAFT_STORE, 'readonly', (tx, set) => {
+            const req = tx.objectStore(this.DRAFT_STORE).get(`${wsKey}::${paperId}`);
+            req.onsuccess = () => set(req.result || null);
+          });
+        } catch {
+          return null;
+        }
+      },
+
+      deleteDraft: async function (wsKey, paperId) {
+        if (!wsKey || !paperId) return;
+        try {
+          await this._tx(this.DRAFT_STORE, 'readwrite', (tx) => {
+            tx.objectStore(this.DRAFT_STORE).delete(`${wsKey}::${paperId}`);
+          });
+        } catch {}
+      },
+
+      /** Xóa bản đệm xem offline (danh mục + ghi chú) của mọi kho; includeDrafts = xóa cả bản nháp chưa lưu */
+      clearAll: async function (includeDrafts) {
+        const stores = [this.SNAP_STORE, this.NOTE_STORE].concat(includeDrafts ? [this.DRAFT_STORE] : []);
+        await this._tx(stores, 'readwrite', (tx) => {
+          stores.forEach(n => tx.objectStore(n).clear());
+        });
+      },
+
+      countDrafts: async function () {
+        try {
+          return await this._tx(this.DRAFT_STORE, 'readonly', (tx, set) => {
+            const req = tx.objectStore(this.DRAFT_STORE).count();
+            req.onsuccess = () => set(req.result || 0);
+          });
+        } catch {
+          return 0;
+        }
+      },
+
+      clearWorkspace: async function (wsKey) {
+        if (!wsKey) return;
+        try {
+          const db = await this._open();
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction([this.SNAP_STORE, this.NOTE_STORE], 'readwrite');
+            tx.objectStore(this.SNAP_STORE).delete(wsKey);
+            const noteStore = tx.objectStore(this.NOTE_STORE);
+            const curReq = noteStore.openCursor();
+            curReq.onsuccess = () => {
+              const cur = curReq.result;
+              if (cur) {
+                if (cur.value && cur.value.wsKey === wsKey) cur.delete();
+                cur.continue();
+              }
+            };
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          });
+        } catch {}
+      }
+    };
+
+    /* ==========================================================================
      * MODULE 3: DriveStorage — File System Access API + Google Drive Cloud BYOS,
      *           Quản lý config.json (folders), Ghi nguyên tử, Xóa an toàn
      * ========================================================================== */
@@ -4855,7 +5641,7 @@
         }
       },
 
-      loadAllPapers: async function () {
+      loadAllPapers: async function (onProgress) {
         if (this.rootHandle && this.rootHandle.isCloud) {
           this.rootHandle.clearCache();
         }
@@ -4922,8 +5708,12 @@
 
         // Tải song song tối đa 6 file cùng lúc ở chế độ Cloud để nạp kho trên iPad nhanh
         const poolSize = this.isCloudMode() ? 6 : 1;
+        let loadedCount = 0;
+        if (typeof onProgress === 'function' && metaEntries.length > 0) onProgress(0, metaEntries.length);
         for (let i = 0; i < metaEntries.length; i += poolSize) {
           await Promise.all(metaEntries.slice(i, i + poolSize).map(readMetaEntry));
+          loadedCount = Math.min(metaEntries.length, i + poolSize);
+          if (typeof onProgress === 'function') onProgress(loadedCount, metaEntries.length);
         }
 
         // Không ghi _system/index_cache.json khi chỉ đọc để tránh 3 máy tranh ghi trên Google Drive
@@ -5104,6 +5894,7 @@
 
         // 3. Ghi nguyên tử file .md
         await this.writeTextAtomic(notesDir, noteFileName, newNoteText, false);
+        if (this.activeWorkspaceKey) OfflineCache.saveNote(this.activeWorkspaceKey, paperObj.id, newNoteText);
         const newNoteHash = await AppUtils.sha256Short(newNoteText);
 
         // 4. Cập nhật sync block trong meta/[id].json
@@ -5219,10 +6010,22 @@
           const notesDir = await this.rootHandle.getDirectoryHandle('notes');
           const fh = await notesDir.getFileHandle(paperId + '.md');
           const text = await (await fh.getFile()).text();
+          if (this.activeWorkspaceKey) OfflineCache.saveNote(this.activeWorkspaceKey, paperId, text);
           return { text, exists: true };
-        } catch {
+        } catch (err) {
+          if (err && err.code === 'GDRIVE_AUTH_EXPIRED') throw err;
           return { text: '', exists: false };
         }
+      },
+
+      /** Lấy tệp an toàn để hiển thị nội tuyến (Split-View) hoặc tải xuống — giữ chặt INLINE_TYPES */
+      getSafeInlineAsset: async function (pdfRelPath) {
+        const ext = AppUtils.getFileExt(pdfRelPath);
+        const INLINE_TYPES = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp' };
+        const raw = await this.getPaperPdfFile(pdfRelPath);
+        const safeType = INLINE_TYPES[ext];
+        const file = safeType ? new File([raw], raw.name || ('tai-lieu.' + ext), { type: safeType }) : raw;
+        return { file, ext, safeType: safeType || '', isInline: Boolean(safeType) };
       },
 
       getPaperPdfFile: async function (pdfRelPath) {
@@ -5324,9 +6127,58 @@
       isPreview: false,
       isSaving: false,
       saveTimer: null,
+      draftTimer: null,
       onPaperUpdated: null,
 
-      mount: async function (containerEl, paper, initialText, onPaperUpdated) {
+      _draftKey: function () {
+        return (typeof DriveStorage !== 'undefined' && DriveStorage.activeWorkspaceKey) || '';
+      },
+
+      /** v6.5.1: giữ chữ chưa lưu trong IndexedDB để không mất khi mất mạng / Safari tải lại tab */
+      scheduleDraftSave: function () {
+        if (this.draftTimer) clearTimeout(this.draftTimer);
+        this.draftTimer = setTimeout(() => this.writeDraftNow(), 700);
+      },
+
+      writeDraftNow: function () {
+        if (this.draftTimer) { clearTimeout(this.draftTimer); this.draftTimer = null; }
+        const ta = document.getElementById('noteTextarea');
+        if (!ta || !this.currentPaper || !this.isDirty || this.readOnly) return Promise.resolve();
+        return OfflineCache.saveDraft(this._draftKey(), this.currentPaper.id, ta.value, this.diskNoteHash);
+      },
+
+      checkDraft: async function (initialText) {
+        const paper = this.currentPaper;
+        if (!paper || this.readOnly) return;
+        const draft = await OfflineCache.getDraft(this._draftKey(), paper.id);
+        if (!draft || this.currentPaper !== paper) return;
+        if (draft.text === initialText) { OfflineCache.deleteDraft(this._draftKey(), paper.id); return; }
+        const bar = document.getElementById('noteDraftBar');
+        const msg = document.getElementById('noteDraftText');
+        if (!bar || !msg) return;
+        const t = new Date(draft.savedAt);
+        const when = isNaN(t) ? '' : t.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+        msg.textContent = `Có bản nháp ghi chú chưa lưu lên kho${when ? ' (' + when + ')' : ''}.`;
+        bar.classList.remove('hidden');
+        document.getElementById('btnNoteDraftRestore').onclick = () => {
+          if (this.currentPaper !== paper) return;
+          const ta = document.getElementById('noteTextarea');
+          ta.value = draft.text;
+          // Lưu theo bản gốc lúc viết nháp: nếu kho đã đổi từ đó, cơ chế xung đột sẽ hỏi lại thay vì ghi đè âm thầm
+          if (draft.baseHash) this.diskNoteHash = draft.baseHash;
+          this.isDirty = true;
+          bar.classList.add('hidden');
+          this.setStatus('Đã khôi phục bản nháp — đang lưu…', 'dirty');
+          if (this.isPreview) document.getElementById('notePreview').innerHTML = AppUtils.renderMarkdownSafe(ta.value);
+          this.saveNow(false);
+        };
+        document.getElementById('btnNoteDraftDiscard').onclick = () => {
+          bar.classList.add('hidden');
+          OfflineCache.deleteDraft(this._draftKey(), paper.id);
+        };
+      },
+
+      mount: async function (containerEl, paper, initialText, onPaperUpdated, readOnly) {
         this.clearTimer();
         this.currentPaper = paper;
         this.isDirty = false;
@@ -5345,6 +6197,14 @@
               <div class="note-mode-group">
                 <button type="button" id="btnNoteModeToggle" class="btn btn-ghost btn-sm" title="Chuyển Soạn thảo / Xem trước (Ctrl+E)">${AppUtils.icon('eye')} Xem trước</button>
                 <button type="button" id="btnNoteSaveNow" class="btn btn-ghost btn-sm" title="Lưu ngay (Ctrl+S)">Lưu</button>
+              </div>
+            </div>
+
+            <div id="noteDraftBar" class="note-conflict-bar note-draft-bar hidden">
+              <span id="noteDraftText">Có bản nháp ghi chú chưa lưu lên kho.</span>
+              <div class="note-conflict-actions">
+                <button type="button" id="btnNoteDraftRestore" class="btn btn-primary btn-sm">Khôi phục bản nháp</button>
+                <button type="button" id="btnNoteDraftDiscard" class="btn btn-outline btn-sm">Bỏ bản nháp</button>
               </div>
             </div>
 
@@ -5373,11 +6233,21 @@
 
         const ta = document.getElementById('noteTextarea');
         ta.value = initialText;
+        this.readOnly = Boolean(readOnly);
+        if (this.readOnly) {
+          ta.readOnly = true;
+          this.setStatus('Chỉ đọc (ngoại tuyến)', 'dirty');
+          const saveBtn = document.getElementById('btnNoteSaveNow');
+          if (saveBtn) saveBtn.disabled = true;
+          const tb = document.getElementById('noteToolbar');
+          if (tb) tb.classList.add('hidden');
+        }
 
         ta.addEventListener('input', () => {
           this.isDirty = true;
           this.setStatus('Chưa lưu…', 'dirty');
           this.scheduleAutoSave();
+          this.scheduleDraftSave();
         });
 
         ta.addEventListener('keydown', (e) => {
@@ -5414,6 +6284,7 @@
           btn.addEventListener('click', () => this.insertMarkdownFormat(btn.dataset.md));
         });
         this.bindSymbolButtons();
+        this.checkDraft(initialText);
       },
 
       setStatus: function (text, cls) {
@@ -5436,7 +6307,7 @@
       },
 
       saveNow: async function (forceOverwrite) {
-        if (!this.currentPaper || this.isSaving) return true;
+        if (!this.currentPaper || this.isSaving || this.readOnly) return true;
         const ta = document.getElementById('noteTextarea');
         if (!ta) return true;
         if (!this.isDirty && !forceOverwrite) return true;
@@ -5459,6 +6330,12 @@
           this.currentPaper = savedPaper;
           this.diskNoteHash = newNoteHash;
           this.isDirty = (ta.value !== textToSave);
+          if (!this.isDirty) {
+            if (this.draftTimer) { clearTimeout(this.draftTimer); this.draftTimer = null; }
+            OfflineCache.deleteDraft(this._draftKey(), savedPaper.id);
+          } else {
+            this.scheduleDraftSave();
+          }
 
           const conflictBar = document.getElementById('noteConflictBar');
           if (conflictBar) conflictBar.classList.add('hidden');
@@ -5486,10 +6363,14 @@
               bar.classList.remove('hidden');
             }
             App.showToast(err.message, 'error');
+          } else if (err && err.code === 'GDRIVE_AUTH_EXPIRED') {
+            this.setStatus('Hết phiên Drive — chưa lưu', 'error');
+            if (typeof App !== 'undefined' && App.handleAuthExpired) App.handleAuthExpired();
           } else {
             this.setStatus('Lưu thất bại', 'error');
             App.showToast('Lỗi lưu ghi chú: ' + err.message, 'error');
           }
+          this.writeDraftNow();
           return false;
         } finally {
           this.isSaving = false;
@@ -5505,6 +6386,8 @@
 
       unmount: function () {
         this.clearTimer();
+        if (this.isDirty) this.writeDraftNow();
+        if (this.draftTimer) { clearTimeout(this.draftTimer); this.draftTimer = null; }
         this.currentPaper = null;
         this.diskNoteHash = null;
         this.isDirty = false;
@@ -5976,7 +6859,8 @@
           document.getElementById('peekNoteMount'),
           paper,
           noteText,
-          callbacks.onNoteSaved
+          callbacks.onNoteSaved,
+          Boolean(callbacks && callbacks.readOnly)
         );
       }
     };
@@ -6418,6 +7302,15 @@
         batchScanning: false,
         batchAbortScan: false,
         batchSaving: false,
+        offlineReadOnly: false,
+        offlineSavedAt: '',
+        sessionExpired: false,
+        readerOpen: false,
+        readerPaperId: null,
+        readerBlobUrl: '',
+        readerExt: '',
+        readerZoom: 1,
+        readerFull: false,
         filters: {
           folder: 'all',
           docType: 'all',
@@ -6454,6 +7347,8 @@
         }
         await this.refreshSavedWorkspacesUI();
         this.bindEvents();
+        this.bindReaderEvents();
+        this.startSessionAndNetworkMonitor();
 
         window.addEventListener('beforeunload', (e) => {
           if (NoteEditor.isDirty) {
@@ -6498,6 +7393,8 @@
       refreshSavedWorkspacesUI: async function () {
         this.state.workspaces = await DriveStorage.getSavedWorkspaces();
 
+        const cachedKeys = await OfflineCache.listCachedKeys();
+
         // 1. Màn hình Welcome
         const welcomeWrap = document.getElementById('welcomeRecentWrap');
         const welcomeList = document.getElementById('welcomeRecentList');
@@ -6505,13 +7402,16 @@
           welcomeWrap.classList.remove('hidden');
           welcomeList.innerHTML = this.state.workspaces.map(ws => {
             const isCloud = ws.kind === 'gdrive';
+            const hasCache = cachedKeys.has(ws.key);
+            const goText = (isCloud && navigator.onLine === false && hasCache) ? 'Xem đệm' : 'Mở';
             return `
             <button type="button" class="welcome-ws" data-welcome-ws="${AppUtils.escapeHtml(ws.key)}">
               ${AppUtils.icon(isCloud ? 'cloud' : 'folder')}
               <span class="welcome-ws-name">${AppUtils.escapeHtml(ws.name)}</span>
               <span class="ws-mode-pill ${isCloud ? '' : 'local'}">${isCloud ? 'Drive' : 'PC'}</span>
+              ${hasCache ? '<span class="ws-cache-pill" title="Có bản đệm đọc ngoại tuyến trên thiết bị này">Đệm offline</span>' : ''}
               <span class="welcome-ws-date">${ws.lastOpened ? ws.lastOpened.slice(0, 10) : ''}</span>
-              <span class="welcome-ws-go">Mở</span>
+              <span class="welcome-ws-go">${goText}</span>
             </button>
           `;
           }).join('');
@@ -6559,14 +7459,42 @@
             btn.addEventListener('click', async (e) => {
               e.stopPropagation();
               await DriveStorage.removeSavedWorkspace(btn.dataset.wsRemove);
+              await OfflineCache.clearWorkspace(btn.dataset.wsRemove);
               await this.refreshSavedWorkspacesUI();
-              this.showToast('Đã gỡ khỏi danh sách kho nhanh (dữ liệu Drive vẫn nguyên vẹn).', '');
+              this.showToast('Đã gỡ khỏi danh sách kho nhanh và xóa bản đệm của kho này trên máy (dữ liệu Drive vẫn nguyên vẹn).', '');
             });
           });
         }
       },
 
+      bindOfflineCacheControls: function () {
+        const chk = document.getElementById('chkOfflineCache');
+        chk.checked = OfflineCache.isEnabled();
+        chk.addEventListener('change', async () => {
+          OfflineCache.setEnabled(chk.checked);
+          if (!chk.checked) {
+            try { await OfflineCache.clearAll(false); } catch {}
+            await this.refreshSavedWorkspacesUI();
+            this.showToast('Đã tắt bản đệm xem offline và xóa bản đệm cũ trên máy này.', '');
+          } else {
+            this.showToast('Đã bật bản đệm: lần đồng bộ tới sẽ lưu danh mục để xem khi mất mạng.', 'success');
+          }
+        });
+        document.getElementById('btnClearOfflineCache').addEventListener('click', async () => {
+          const drafts = await OfflineCache.countDrafts();
+          if (drafts && !confirm(`Có ${drafts} bản nháp ghi chú CHƯA lưu lên kho. Xóa luôn cả bản nháp?`)) return;
+          try {
+            await OfflineCache.clearAll(true);
+            this.showToast('Đã xóa toàn bộ bản đệm và bản nháp của Research Hub trên máy này.', 'success');
+          } catch (e) {
+            this.showToast('Không xóa được bộ đệm: ' + e.message, 'error');
+          }
+          await this.refreshSavedWorkspacesUI();
+        });
+      },
+
       bindEvents: function () {
+        this.bindOfflineCacheControls();
         // Kết nối / chuyển kho gốc
         document.getElementById('btnPickFolder').addEventListener('click', () => this.connectNewWorkspace());
         document.getElementById('btnAddNewWorkspace').addEventListener('click', () => {
@@ -6780,6 +7708,10 @@
               sb.classList.remove('open');
               return;
             }
+            if (!typing && this.state.readerOpen) {
+              this.closeReader();
+              return;
+            }
             if (!typing && this.state.selectedPaperId) document.getElementById('btnClosePeek').click();
           }
         });
@@ -6826,6 +7758,10 @@
           });
           return true;
         } catch (err) {
+          if (err && err.code === 'GDRIVE_AUTH_EXPIRED') {
+            this.handleAuthExpired();
+            return false;
+          }
           this.showToast('Chưa lưu được thông số: ' + err.message, 'error');
           return false;
         }
@@ -7031,6 +7967,10 @@
       },
 
       editMatrixCell: function (td) {
+        if (this.state.offlineReadOnly) {
+          this.showToast('Đang xem bản đệm ngoại tuyến (chỉ đọc). Kết nối mạng và bấm Đồng bộ để chỉnh sửa.', '');
+          return;
+        }
         if (td.classList.contains('editing')) return;
         const paperId = td.dataset.id;
         const key = td.dataset.key;
@@ -7384,6 +8324,10 @@
         const ok = await NoteEditor.flushIfDirty();
         if (!ok) return;
         const target = this.state.workspaces.find(w => w.key === wsKey);
+        if (target && target.kind === 'gdrive' && navigator.onLine === false) {
+          const opened = await this.openOfflineSnapshot(wsKey, target);
+          if (opened) return;
+        }
         if (target && target.kind === 'gdrive' && !GDriveCloud.isSignedIn()) {
           this.openGDriveModal(target);
           return;
@@ -7527,8 +8471,12 @@
           document.getElementById('btnBatchImport').disabled = true;
           document.getElementById('btnAddPaper').disabled = true;
         }
+        try { await OfflineCache.clearAll(false); } catch (e) { console.warn('Không xóa được bản đệm:', e); }
+        const drafts = await OfflineCache.countDrafts();
         await this.refreshSavedWorkspacesUI();
-        this.showToast('Đã đăng xuất Google Drive.', '');
+        this.showToast(drafts
+          ? `Đã đăng xuất và xóa bản đệm xem offline. Còn ${drafts} bản nháp ghi chú chưa lưu được giữ lại — mở lại bài để khôi phục, hoặc bấm "Xóa bộ đệm trên máy này".`
+          : 'Đã đăng xuất Google Drive và xóa bản đệm xem offline trên máy này.', '');
       },
 
       bindGDriveModal: function () {
@@ -7601,6 +8549,9 @@
         this.state.filters.folder = 'all';
         this.state.filters.docType = 'all';
         this.state.filters.tag = null;
+        this.state.offlineReadOnly = false;
+        this.state.sessionExpired = false;
+        this.closeReader();
         LibraryUI.renderQuickPeek(null);
 
         const badge = document.getElementById('btnWorkspaceSwitcher');
@@ -7621,8 +8572,36 @@
       },
 
       reloadWorkspace: async function (showNotice) {
+        // Nếu đang ở chế độ xem đệm ngoại tuyến và vừa có mạng lại → thử kết nối lại kho thật
+        if (this.state.offlineReadOnly && DriveStorage.activeWorkspaceKey) {
+          if (navigator.onLine === false) {
+            this.showToast('Thiết bị vẫn đang ngoại tuyến.', '');
+            return;
+          }
+          if (DriveStorage.isCloudMode() && !GDriveCloud.isSignedIn()) {
+            const ok = await this.renewCloudSessionInPlace(false);
+            if (!ok) return;
+          }
+          if (!DriveStorage.rootHandle && DriveStorage.isCloudMode()) {
+            const ws = this.state.workspaces.find(w => w.key === DriveStorage.activeWorkspaceKey);
+            if (ws && ws.folderId) {
+              DriveStorage.rootHandle = GDriveCloud.createDirectoryHandle(ws.folderId, ws.name);
+            }
+          }
+        }
+
+        this.setSyncIndicator('Đang đồng bộ…', '', true);
         try {
-          const { config, papers, conflicts } = await DriveStorage.loadAllPapers();
+          const { config, papers, conflicts } = await DriveStorage.loadAllPapers((done, total) => {
+            if (DriveStorage.isCloudMode() && total > 0) {
+              this.setSyncIndicator(`Đang tải ${done}/${total}…`, '', true);
+            }
+          });
+          this.state.offlineReadOnly = false;
+          this.state.offlineSavedAt = '';
+          this.state.sessionExpired = false;
+          this.setWorkspaceWriteEnabled(true);
+
           this.state.config = config;
           if (ParamSchema.ensurePresets(config)) {
             try {
@@ -7632,6 +8611,16 @@
           }
           this.state.papers = papers;
           this.state.conflicts = conflicts;
+
+          // Lưu bản đệm offline vào IndexedDB để iPad/PC vẫn xem được khi mất mạng
+          if (DriveStorage.activeWorkspaceKey) {
+            OfflineCache.saveSnapshot(DriveStorage.activeWorkspaceKey, {
+              name: this.state.activeWorkspaceName,
+              kind: DriveStorage.mode,
+              config: this.state.config,
+              papers
+            });
+          }
 
           // Kiểm tra nếu thư mục đang lọc đã bị xóa ở máy khác
           if (this.state.filters.folder !== 'all' && this.state.filters.folder !== '__uncategorized__') {
@@ -7650,6 +8639,7 @@
           }
 
           this.renderAll();
+          this.updateSessionBanner();
 
           // Nạp lại Quick Peek nếu bài đang chọn vẫn còn
           if (this.state.selectedPaperId) {
@@ -7657,6 +8647,7 @@
             if (stillExists) {
               await this.openQuickPeek(this.state.selectedPaperId);
             } else {
+              this.closeReader();
               this.state.selectedPaperId = null;
               LibraryUI.renderQuickPeek(null);
             }
@@ -7666,7 +8657,20 @@
             this.showToast(`Đã đồng bộ xong (${papers.length} bài báo, ${config.folders.length} thư mục).`, 'success');
           }
         } catch (err) {
+          if (err && err.code === 'GDRIVE_AUTH_EXPIRED') {
+            this.handleAuthExpired();
+            return;
+          }
+          // Rơi về bản đệm offline nếu mất mạng ở chế độ Cloud
+          if (DriveStorage.isCloudMode() && DriveStorage.activeWorkspaceKey && (navigator.onLine === false || /Failed to fetch|NetworkError|Load failed/i.test(err.message || ''))) {
+            const ws = this.state.workspaces.find(w => w.key === DriveStorage.activeWorkspaceKey);
+            const fallbackOk = await this.openOfflineSnapshot(DriveStorage.activeWorkspaceKey, ws);
+            if (fallbackOk) return;
+          }
           this.showToast('Lỗi đọc dữ liệu từ Drive: ' + err.message, 'error');
+        } finally {
+          this.setSyncIndicator('', '', false);
+          this.updateSessionBanner();
         }
       },
 
@@ -7820,6 +8824,7 @@
       },
 
       togglePaperFolder: async function (paperId, folderId) {
+        if (this.state.offlineReadOnly) { this.showToast('Đang xem bản đệm ngoại tuyến (chỉ đọc).', ''); return; }
         await NoteEditor.flushIfDirty();
         const idx = this.state.papers.findIndex(p => p.id === paperId);
         if (idx === -1) return;
@@ -8765,6 +9770,7 @@
           btn.disabled = true;
           btn.textContent = 'Đang xóa...';
           try {
+            if (this.state.readerPaperId === pid) this.closeReader();
             if (this.state.selectedPaperId === pid) {
               NoteEditor.unmount();
               this.state.selectedPaperId = null;
@@ -8793,6 +9799,7 @@
       },
 
       openDeleteModal: function (paperId) {
+        if (this.state.offlineReadOnly) { this.showToast('Đang xem bản đệm ngoại tuyến (chỉ đọc).', ''); return; }
         const paper = this.state.papers.find(p => p.id === paperId);
         if (!paper) return;
         this.state.deletingPaperId = paperId;
@@ -8965,6 +9972,7 @@
       },
 
       editPaperById: function (paperId) {
+        if (this.state.offlineReadOnly) { this.showToast('Đang xem bản đệm ngoại tuyến (chỉ đọc).', ''); return; }
         const paper = this.state.papers.find(p => p.id === paperId);
         if (paper) this.openPaperModal(paper);
       },
@@ -8980,8 +9988,25 @@
         this.state.selectedPaperId = paperId;
         this.renderAll();
 
-        const { text } = await DriveStorage.readPaperNote(paperId);
+        let text = '';
+        if (this.state.offlineReadOnly) {
+          const cached = await OfflineCache.getNote(DriveStorage.activeWorkspaceKey, paperId);
+          text = cached ? cached.text : '_Ghi chú bài này chưa được mở lần nào trên thiết bị nên chưa có trong bản đệm ngoại tuyến._';
+        } else {
+          try {
+            const res = await DriveStorage.readPaperNote(paperId);
+            text = res.text;
+          } catch (err) {
+            if (err && err.code === 'GDRIVE_AUTH_EXPIRED') {
+              this.handleAuthExpired();
+            }
+            const cached = await OfflineCache.getNote(DriveStorage.activeWorkspaceKey, paperId);
+            text = cached ? cached.text : '';
+          }
+        }
+
         await LibraryUI.renderQuickPeek(paper, text, this.state.config.folders || [], {
+          readOnly: this.state.offlineReadOnly,
           onChangeStatus: (id, newStatus) => this.updatePaperStatus(id, newStatus),
           onTogglePaperFolder: (id, fid) => this.togglePaperFolder(id, fid),
           onEditPaper: (id) => this.editPaperById(id),
@@ -8994,6 +10019,11 @@
           }
         });
         this.setupPeekTabs(paper.id);
+        if (this.state.offlineReadOnly) {
+          document.querySelectorAll('#peekContent [data-set-status], #peekContent [data-toggle-folder], #peekEditMeta, #peekDeletePaper, #peekParamsMount input').forEach(el => {
+            el.disabled = true;
+          });
+        }
       },
 
       cyclePaperStatus: async function (paperId) {
@@ -9005,6 +10035,7 @@
       },
 
       updatePaperStatus: async function (paperId, newStatus) {
+        if (this.state.offlineReadOnly) { this.showToast('Đang xem bản đệm ngoại tuyến (chỉ đọc).', ''); return; }
         await NoteEditor.flushIfDirty();
         const idx = this.state.papers.findIndex(p => p.id === paperId);
         if (idx === -1) return;
@@ -9018,12 +10049,139 @@
         }
       },
 
-      openPaperPdf: async function (paperId) {
+      /* ---------- v6.5: TRÌNH ĐỌC SPLIT-VIEW (PC & iPad) ---------- */
+      bindReaderEvents: function () {
+        document.getElementById('btnCloseReader').addEventListener('click', () => this.closeReader());
+
+        document.getElementById('btnReaderToggleFull').addEventListener('click', () => {
+          this.state.readerFull = !this.state.readerFull;
+          const layout = document.getElementById('workspaceLayout');
+          layout.classList.toggle('reader-full', this.state.readerFull);
+          document.getElementById('btnReaderToggleFull').textContent = this.state.readerFull ? 'Chia đôi' : 'Toàn màn hình';
+        });
+
+        document.getElementById('btnReaderShowDoc').addEventListener('click', () => this.setReaderMobilePane('doc'));
+        document.getElementById('btnReaderShowNotes').addEventListener('click', () => this.setReaderMobilePane('notes'));
+
+        document.getElementById('btnReaderZoomIn').addEventListener('click', () => this.setReaderZoom(this.state.readerZoom + 0.25));
+        document.getElementById('btnReaderZoomOut').addEventListener('click', () => this.setReaderZoom(this.state.readerZoom - 0.25));
+        document.getElementById('btnReaderZoomReset').addEventListener('click', () => this.setReaderZoom(1));
+
+        document.getElementById('btnReaderOpenTab').addEventListener('click', () => {
+          if (this.state.readerPaperId) this.openPaperPdfExternal(this.state.readerPaperId);
+        });
+
+        // Kéo đổi tỉ lệ giữa khung đọc và khung Ghi chú/Thông số (chuột + cảm ứng)
+        const splitter = document.getElementById('readerSplitter');
+        const layout = document.getElementById('workspaceLayout');
+        const readerPane = document.getElementById('readerPane');
+        const quickPeek = document.getElementById('quickPeek');
+
+        const applySplitPct = (pct) => {
+          const clamped = Math.max(30, Math.min(75, pct));
+          readerPane.style.flexBasis = clamped + '%';
+          quickPeek.style.flexBasis = (100 - clamped) + '%';
+          try { localStorage.setItem('rh_reader_split', String(Math.round(clamped))); } catch {}
+        };
+
+        try {
+          const saved = Number(localStorage.getItem('rh_reader_split'));
+          if (saved >= 30 && saved <= 75) applySplitPct(saved);
+        } catch {}
+
+        splitter.addEventListener('dblclick', () => applySplitPct(56));
+        splitter.addEventListener('pointerdown', (e) => {
+          if (window.matchMedia('(max-width: 860px)').matches) return;
+          e.preventDefault();
+          splitter.setPointerCapture(e.pointerId);
+          splitter.classList.add('dragging');
+          // Chặn iframe cướp sự kiện chuột khi đang kéo thanh chia
+          const iframe = document.querySelector('#readerStage iframe');
+          if (iframe) iframe.style.pointerEvents = 'none';
+
+          const onMove = (ev) => {
+            const rect = layout.getBoundingClientRect();
+            const sb = document.getElementById('sidebar');
+            const sbWidth = (sb && !sb.classList.contains('collapsed') && sb.offsetParent !== null) ? sb.getBoundingClientRect().width : 0;
+            const avail = Math.max(300, rect.width - sbWidth);
+            const relX = ev.clientX - rect.left - sbWidth;
+            applySplitPct((relX / avail) * 100);
+          };
+          const onUp = () => {
+            splitter.classList.remove('dragging');
+            if (iframe) iframe.style.pointerEvents = '';
+            splitter.removeEventListener('pointermove', onMove);
+            splitter.removeEventListener('pointerup', onUp);
+            splitter.removeEventListener('pointercancel', onUp);
+          };
+          splitter.addEventListener('pointermove', onMove);
+          splitter.addEventListener('pointerup', onUp);
+          splitter.addEventListener('pointercancel', onUp);
+        });
+      },
+
+      setReaderMobilePane: function (pane) {
+        const layout = document.getElementById('workspaceLayout');
+        const isNotes = pane === 'notes';
+        layout.classList.toggle('reader-mobile-notes', isNotes);
+        const btnDoc = document.getElementById('btnReaderShowDoc');
+        const btnNotes = document.getElementById('btnReaderShowNotes');
+        btnDoc.classList.toggle('active', !isNotes);
+        btnDoc.setAttribute('aria-selected', String(!isNotes));
+        btnNotes.classList.toggle('active', isNotes);
+        btnNotes.setAttribute('aria-selected', String(isNotes));
+      },
+
+      setReaderZoom: function (val) {
+        const z = Math.max(0.5, Math.min(3, Math.round(val * 100) / 100));
+        this.state.readerZoom = z;
+        const img = document.getElementById('readerImageEl');
+        if (img) {
+          img.style.width = z === 1 ? '' : Math.round(z * 100) + '%';
+          img.style.maxWidth = z === 1 ? '100%' : 'none';
+        }
+        document.getElementById('readerZoomVal').textContent = Math.round(z * 100) + '%';
+      },
+
+      _revokeReaderBlob: function () {
+        if (this.state.readerBlobUrl) {
+          try { URL.revokeObjectURL(this.state.readerBlobUrl); } catch {}
+          this.state.readerBlobUrl = '';
+        }
+      },
+
+      closeReader: function () {
+        this._revokeReaderBlob();
+        this.state.readerOpen = false;
+        this.state.readerPaperId = null;
+        this.state.readerExt = '';
+        this.state.readerFull = false;
+        const layout = document.getElementById('workspaceLayout');
+        layout.classList.remove('reading-mode', 'reader-full', 'reader-mobile-notes');
+        document.getElementById('readerPane').classList.add('hidden');
+        document.getElementById('readerSplitter').classList.add('hidden');
+        document.getElementById('readerStage').innerHTML = '';
+        document.getElementById('btnReaderToggleFull').textContent = 'Toàn màn hình';
+      },
+
+      openPaperPdfExternal: async function (paperId) {
         const paper = this.state.papers.find(p => p.id === paperId);
         if (!paper) return;
         const ext = AppUtils.getFileExt(paper.pdf_file);
+        if (this.state.readerOpen && this.state.readerPaperId === paperId && this.state.readerBlobUrl && ['pdf', 'png', 'jpg', 'jpeg', 'webp'].includes(ext)) {
+          const opened = window.open(this.state.readerBlobUrl, '_blank');
+          if (!opened) {
+            const a = document.createElement('a');
+            a.href = this.state.readerBlobUrl;
+            a.target = '_blank';
+            a.rel = 'noopener';
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(() => a.remove(), 1000);
+          }
+          return;
+        }
         let preWin = null;
-        // Trên Safari iPad, mở tab trống đồng bộ trước khi tải tệp từ Google Drive để tránh bị chặn popup
         if (DriveStorage.isCloudMode() && !['pptx', 'epub'].includes(ext)) {
           preWin = window.open('', '_blank');
           if (preWin && preWin.document) {
@@ -9039,12 +10197,302 @@
         } catch (err) {
           if (preWin && !preWin.closed) preWin.close();
           if (err && err.code === 'GDRIVE_AUTH_EXPIRED') {
-            this.showToast(err.message, 'error');
-            this.openGDriveModal(null);
+            this.handleAuthExpired();
             return;
           }
           this.showToast('Không mở được tệp: ' + err.message, 'error');
         }
+      },
+
+      openPaperPdf: async function (paperId) {
+        const paper = this.state.papers.find(p => p.id === paperId);
+        if (!paper || !paper.pdf_file) return;
+        if (this.state.offlineReadOnly) {
+          this.showToast('Đang ngoại tuyến — tệp PDF/ảnh chưa tải được khi mất mạng. Bạn vẫn đọc được ghi chú và thông số.', '');
+          return;
+        }
+
+        const ext = AppUtils.getFileExt(paper.pdf_file);
+        const canInline = ['pdf', 'png', 'jpg', 'jpeg', 'webp'].includes(ext);
+        if (!canInline) {
+          await this.openPaperPdfExternal(paperId);
+          return;
+        }
+
+        // Mở song song ngăn xem nhanh (Ghi chú & Thông số) nếu chưa mở bài này
+        if (this.state.selectedPaperId !== paperId) {
+          await this.openQuickPeek(paperId);
+        }
+
+        this._revokeReaderBlob();
+        this.state.readerOpen = true;
+        this.state.readerPaperId = paperId;
+        this.state.readerExt = ext;
+        this.state.readerZoom = 1;
+        this.state.readerFull = false;
+
+        const layout = document.getElementById('workspaceLayout');
+        layout.classList.add('reading-mode');
+        layout.classList.remove('reader-full', 'reader-mobile-notes');
+        document.getElementById('readerPane').classList.remove('hidden');
+        document.getElementById('readerSplitter').classList.remove('hidden');
+        document.getElementById('btnReaderToggleFull').textContent = 'Toàn màn hình';
+        this.setReaderMobilePane('doc');
+
+        const titleEl = document.getElementById('readerTitle');
+        titleEl.textContent = paper.title || paper.id;
+        titleEl.title = paper.title || paper.id;
+
+        const zoomGroup = document.getElementById('readerZoomGroup');
+        zoomGroup.classList.toggle('hidden', ext === 'pdf');
+        document.getElementById('readerZoomVal').textContent = '100%';
+
+        const driveBtn = document.getElementById('btnReaderOpenDrive');
+        const cloudId = paper._runtime && paper._runtime.cloudPdfId;
+        if (DriveStorage.isCloudMode() && cloudId) {
+          driveBtn.href = `https://drive.google.com/file/d/${encodeURIComponent(cloudId)}/view`;
+          driveBtn.classList.remove('hidden');
+        } else {
+          driveBtn.classList.add('hidden');
+        }
+
+        const ua = navigator.userAgent || '';
+        const isIpad = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        document.getElementById('readerIpadBar').classList.toggle('hidden', !(isIpad && ext === 'pdf'));
+
+        const stage = document.getElementById('readerStage');
+        stage.innerHTML = `<div class="reader-state-box">${AppUtils.icon('sync', 'spinning')}<p>Đang tải tệp từ ${DriveStorage.isCloudMode() ? 'Google Drive' : 'thư mục kho'}…</p></div>`;
+        this.setSyncIndicator('Đang tải tệp…', '', true);
+
+        try {
+          const asset = await DriveStorage.getSafeInlineAsset(paper.pdf_file);
+          if (!this.state.readerOpen || this.state.readerPaperId !== paperId) return;
+
+          if (!asset.isInline) {
+            this.closeReader();
+            await this.openPaperPdfExternal(paperId);
+            return;
+          }
+
+          const blobUrl = URL.createObjectURL(asset.file);
+          this.state.readerBlobUrl = blobUrl;
+
+          if (asset.ext === 'pdf') {
+            stage.innerHTML = `<iframe class="reader-iframe" src="${blobUrl}" title="${AppUtils.escapeHtml(paper.title || paper.id)}"></iframe>`;
+          } else {
+            stage.innerHTML = `<div class="reader-img-scroll"><img id="readerImageEl" class="reader-img" src="${blobUrl}" alt="${AppUtils.escapeHtml(paper.title || paper.id)}" /></div>`;
+          }
+        } catch (err) {
+          if (err && err.code === 'GDRIVE_AUTH_EXPIRED') {
+            this.handleAuthExpired();
+            stage.innerHTML = `<div class="reader-state-box"><p>Phiên Google Drive đã hết hạn. Bấm <strong>Gia hạn phiên</strong> ở thanh thông báo phía trên rồi thử mở lại tệp.</p></div>`;
+            return;
+          }
+          stage.innerHTML = `<div class="reader-state-box"><p>Không tải được tệp: ${AppUtils.escapeHtml(err.message)}</p></div>`;
+        } finally {
+          this.setSyncIndicator('', '', false);
+        }
+      },
+
+      /* ---------- v6.5: GIÁM SÁT PHIÊN GOOGLE DRIVE & CHẾ ĐỘ ĐỌC ĐỆM OFFLINE ---------- */
+      setSyncIndicator: function (text, level, spinning) {
+        const pill = document.getElementById('syncStatusPill');
+        const rescanIcon = document.getElementById('rescanIcon');
+        if (rescanIcon) rescanIcon.classList.toggle('spinning', Boolean(spinning));
+        if (!pill) return;
+        if (!text) {
+          pill.classList.add('hidden');
+          pill.textContent = '';
+          return;
+        }
+        pill.className = 'sync-pill ' + (level || '');
+        pill.innerHTML = (spinning ? AppUtils.icon('sync', 'ic-sm spinning') : '') + '<span></span>';
+        pill.lastChild.textContent = text;
+        pill.classList.remove('hidden');
+      },
+
+      setWorkspaceWriteEnabled: function (enabled) {
+        document.getElementById('btnAddPaper').disabled = !enabled;
+        document.getElementById('btnBatchImport').disabled = !enabled;
+      },
+
+      openOfflineSnapshot: async function (wsKey, wsMeta) {
+        const snap = await OfflineCache.getSnapshot(wsKey);
+        if (!snap) {
+          this.showToast('Thiết bị đang ngoại tuyến và chưa có bản đệm cho kho này.', 'error');
+          return false;
+        }
+
+        DriveStorage.mode = (wsMeta && wsMeta.kind) || snap.kind || 'gdrive';
+        DriveStorage.activeWorkspaceKey = wsKey;
+        DriveStorage.rootHandle = null;
+
+        this.state.activeWorkspaceName = (wsMeta && wsMeta.name) || snap.name || 'Kho';
+        this.state.offlineReadOnly = true;
+        this.state.offlineSavedAt = snap.savedAt || '';
+        this.state.config = snap.config || { schema_version: 2, folders: [], presets: [] };
+        this.state.papers = Array.isArray(snap.papers) ? snap.papers : [];
+        this.state.conflicts = [];
+        this.state.selectedPaperId = null;
+        this.state.checkedIds.clear();
+        this.closeReader();
+        LibraryUI.renderQuickPeek(null);
+
+        const badge = document.getElementById('btnWorkspaceSwitcher');
+        badge.classList.remove('disconnected');
+        document.getElementById('workspaceBadgeText').textContent = `${this.state.activeWorkspaceName} (Đệm)`;
+
+        document.getElementById('welcomeScreen').classList.add('hidden');
+        document.getElementById('workspaceLayout').classList.remove('hidden');
+        document.getElementById('searchInput').disabled = false;
+        document.getElementById('btnRescan').disabled = false;
+        this.setWorkspaceWriteEnabled(false);
+
+        this.renderAll();
+        this.updateSessionBanner();
+        this.showToast(`Đang xem bản đệm ngoại tuyến của "${this.state.activeWorkspaceName}" (chỉ đọc).`, '');
+        return true;
+      },
+
+      handleAuthExpired: function () {
+        this.state.sessionExpired = true;
+        this.updateSessionBanner();
+        this.showToast('Phiên Google Drive đã hết hạn — bấm "Gia hạn phiên" ở thanh phía trên (dữ liệu đang mở vẫn được giữ).', 'error');
+      },
+
+      renewCloudSessionInPlace: async function (autoSaveNote) {
+        if (navigator.onLine === false) {
+          this.showToast('Thiết bị đang ngoại tuyến — chưa thể gia hạn phiên Google Drive.', 'error');
+          return false;
+        }
+        this.setSyncIndicator('Đang gia hạn…', '', true);
+        try {
+          await GDriveCloud.renewSession();
+          this.state.sessionExpired = false;
+          this.updateSessionBanner();
+          this.showToast(`Đã gia hạn phiên Google Drive (${GDriveCloud.userEmail}).`, 'success');
+          if (autoSaveNote && NoteEditor.isDirty) {
+            await NoteEditor.saveNow(false);
+          }
+          return true;
+        } catch (err) {
+          if (err.name !== 'AbortError') {
+            this.showToast(err.message, 'error');
+            this.openGDriveModal(null);
+          }
+          return false;
+        } finally {
+          this.setSyncIndicator('', '', false);
+          this.updateSessionBanner();
+        }
+      },
+
+      formatShortTime: function (isoStr) {
+        if (!isoStr) return '';
+        try {
+          const d = new Date(isoStr);
+          const pad = n => String(n).padStart(2, '0');
+          return `${pad(d.getHours())}:${pad(d.getMinutes())} ${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
+        } catch {
+          return isoStr.slice(0, 16);
+        }
+      },
+
+      updateSessionBanner: function () {
+        const banner = document.getElementById('sessionBanner');
+        const msgEl = document.getElementById('sessionBannerMsg');
+        const actEl = document.getElementById('sessionBannerActions');
+        if (!banner || !msgEl || !actEl) return;
+
+        // 1. Chế độ xem bản đệm ngoại tuyến
+        if (this.state.offlineReadOnly) {
+          const online = navigator.onLine !== false;
+          const timeStr = this.formatShortTime(this.state.offlineSavedAt);
+          banner.className = 'session-banner ' + (online ? '' : 'warn');
+          msgEl.innerHTML = AppUtils.icon(online ? 'sync' : 'alert') + `<span>${
+            online
+              ? `Đã có mạng trở lại — đang xem bản đệm lúc ${AppUtils.escapeHtml(timeStr)} (chỉ đọc).`
+              : `Đang ngoại tuyến — xem bản đệm lúc ${AppUtils.escapeHtml(timeStr)} (chỉ đọc, chưa lưu thay đổi).`
+          }</span>`;
+          actEl.innerHTML = `<button type="button" id="btnBannerSyncOnline" class="btn btn-primary btn-sm" ${online ? '' : 'disabled'}>Đồng bộ lại</button>`;
+          document.getElementById('btnBannerSyncOnline').addEventListener('click', () => this.reloadWorkspace(true));
+          this.setSyncIndicator('Chỉ đọc offline', 'warn', false);
+          return;
+        }
+
+        // 2. Phiên Google Drive đã hết hạn (giữ nguyên trang & ghi chú đang viết)
+        if (DriveStorage.isCloudMode() && (this.state.sessionExpired || !GDriveCloud.isSignedIn())) {
+          banner.className = 'session-banner danger';
+          msgEl.innerHTML = AppUtils.icon('alert') + '<span>Phiên Google Drive đã hết hạn — bài đang mở và ghi chú đang viết vẫn được giữ nguyên.</span>';
+          actEl.innerHTML = '<button type="button" id="btnBannerRenewNow" class="btn btn-danger btn-sm">Gia hạn phiên</button>';
+          document.getElementById('btnBannerRenewNow').addEventListener('click', () => this.renewCloudSessionInPlace(true));
+          this.setSyncIndicator('Hết phiên Drive', 'danger', false);
+          return;
+        }
+
+        // 3. Phiên Google Drive sắp hết hạn trong < 5 phút
+        if (DriveStorage.isCloudMode() && GDriveCloud.isSignedIn()) {
+          const remainMs = GDriveCloud.msUntilExpiry();
+          if (remainMs > 0 && remainMs < 5 * 60 * 1000) {
+            const mins = Math.max(1, Math.ceil(remainMs / 60000));
+            banner.className = 'session-banner warn';
+            msgEl.innerHTML = AppUtils.icon('info') + `<span>Phiên Google Drive sắp hết hạn (còn khoảng ${mins} phút). Gia hạn trước để không gián đoạn khi lưu ghi chú.</span>`;
+            actEl.innerHTML = '<button type="button" id="btnBannerRenewSoon" class="btn btn-outline btn-sm">Gia hạn ngay</button>';
+            document.getElementById('btnBannerRenewSoon').addEventListener('click', () => this.renewCloudSessionInPlace(true));
+            return;
+          }
+        }
+
+        banner.className = 'session-banner hidden';
+        msgEl.innerHTML = '';
+        actEl.innerHTML = '';
+      },
+
+      OFFLINE_GRACE_MS: 10000,
+      _offlineTimer: null,
+
+      startSessionAndNetworkMonitor: function () {
+        setInterval(() => {
+          if (DriveStorage.isCloudMode() && DriveStorage.activeWorkspaceKey) {
+            if (!GDriveCloud.isSignedIn() && !this.state.offlineReadOnly && !this.state.sessionExpired) {
+              this.state.sessionExpired = true;
+            }
+            this.updateSessionBanner();
+          }
+        }, 30000);
+
+        // v6.5.1: giữ chữ đang gõ khi Safari/iPad đưa tab xuống nền hoặc đóng tab
+        const flushDraft = () => { try { NoteEditor.writeDraftNow(); } catch {} };
+        window.addEventListener('pagehide', flushDraft);
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushDraft(); });
+
+        window.addEventListener('online', () => {
+          if (this._offlineTimer) { clearTimeout(this._offlineTimer); this._offlineTimer = null; }
+          this.refreshSavedWorkspacesUI();
+          this.updateSessionBanner();
+          if (this.state.offlineReadOnly) {
+            this.showToast('Đã có mạng trở lại — bấm "Đồng bộ lại" để quay về chế độ chỉnh sửa.', 'success');
+          }
+        });
+
+        window.addEventListener('offline', () => {
+          this.refreshSavedWorkspacesUI();
+          flushDraft();
+          // v6.5.1: Wi-Fi chập chờn (iPad đổi mạng, ra khỏi phòng) thường chỉ mất vài giây —
+          // chờ OFFLINE_GRACE_MS rồi mới khóa sang chỉ đọc; chữ đang gõ đã nằm trong bản nháp.
+          if (this._offlineTimer) clearTimeout(this._offlineTimer);
+          this._offlineTimer = setTimeout(() => {
+            this._offlineTimer = null;
+            if (navigator.onLine !== false) return;
+            if (DriveStorage.isCloudMode() && DriveStorage.activeWorkspaceKey && !this.state.offlineReadOnly) {
+              this.state.offlineReadOnly = true;
+              this.state.offlineSavedAt = this.state.offlineSavedAt || new Date().toISOString();
+              this.setWorkspaceWriteEnabled(false);
+              this.updateSessionBanner();
+              this.showToast('Mất mạng quá ' + Math.round(this.OFFLINE_GRACE_MS / 1000) + ' giây — chuyển sang xem chỉ đọc. Chữ chưa lưu đã được giữ làm bản nháp trên máy.', '');
+            }
+          }, this.OFFLINE_GRACE_MS);
+        });
       },
 
       copyCitation: async function (paperId) {
