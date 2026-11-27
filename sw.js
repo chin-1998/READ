@@ -1,17 +1,29 @@
-/* Research Hub PWA Service Worker (v6.6.3)
+/* Research Hub PWA Service Worker (v6.7)
  * Lưu bộ nhớ đệm vỏ ứng dụng để mở tức thì; luôn bỏ qua cache với Google API & Crossref.
  */
 // Mọi cache của Research Hub đều mang tiền tố này. Các app khác cùng origin (vd. <tên>.github.io)
 // có cache riêng — Research Hub không được đụng vào.
 const CACHE_PREFIX = 'research-hub-shell-';
-const CACHE_NAME = CACHE_PREFIX + 'v6.6.3';
+const CACHE_NAME = CACHE_PREFIX + 'v6.7';
 const SHELL_ASSETS = [
   './',
   './index.html',
   './manifest.webmanifest',
   './icon.svg',
   './icon-192.png',
-  './icon-512.png'
+  './icon-512.png',
+  './css/fonts.css',
+  './css/style.css',
+  './js/utils.js',
+  './js/storage.js',
+  './js/note-editor.js',
+  './js/library-ui.js',
+  './js/matrix.js',
+  './js/pdf-reader.js',
+  './js/app.js',
+  './js/app-matrix.js',
+  './js/app-batch.js',
+  './js/app-reader.js'
 ];
 
 self.addEventListener('install', (event) => {

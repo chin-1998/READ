@@ -37,6 +37,10 @@ SHELL_FILES = {
     'index.html', 'manifest.webmanifest', 'sw.js',
     'icon.svg', 'icon-192.png', 'icon-512.png',
     'pdf.min.js', 'pdf.worker.min.js',
+    'css/fonts.css', 'css/style.css',
+    'js/utils.js', 'js/storage.js', 'js/note-editor.js',
+    'js/library-ui.js', 'js/matrix.js', 'js/pdf-reader.js',
+    'js/app.js', 'js/app-matrix.js', 'js/app-batch.js', 'js/app-reader.js',
 }
 # Thư viện bên ngoài (PDF.js 6.5.438, Apache-2.0) — chỉ chấp nhận đúng bản đã kiểm duyệt.
 # Đổi phiên bản: dựng lại, kiểm thử, rồi cập nhật mã băm ở đây.
@@ -228,15 +232,16 @@ def check_content(path, data):
             errs.append('service worker phải chỉ xóa cache có tiền tố research-hub-shell- '
                         '(không xóa cache của app khác cùng origin) — không được gỡ bỏ')
     if CHECK_REGRESSIONS and p == 'index.html':
+        if 'http-equiv="Content-Security-Policy"' not in text:
+            errs.append('thiếu thẻ Content-Security-Policy (bảo vệ token Google Drive) — không được gỡ bỏ')
+        if re.search(r'<script[^>]+src=["\']https?://', text, re.I):
+            errs.append('có <script src="http…"> nạp mã từ máy chủ ngoài')
+    if CHECK_REGRESSIONS and p == 'js/storage.js':
         m = CLIENT_ID_RE.search(text)
         if m and not CLIENT_ID_OK.match(m.group(1)):
             errs.append('DEFAULT_GDRIVE_CLIENT_ID không đúng dạng Client ID công khai (…apps.googleusercontent.com)')
-        if 'http-equiv="Content-Security-Policy"' not in text:
-            errs.append('thiếu thẻ Content-Security-Policy (bảo vệ token Google Drive) — không được gỡ bỏ')
         if 'INLINE_TYPES' not in text:
             errs.append('thiếu bản vá mở tệp an toàn (INLINE_TYPES trong openPaperPdfInTab) — không được gỡ bỏ')
-        if re.search(r'<script[^>]+src=["\']https?://', text, re.I):
-            errs.append('có <script src="http…"> nạp mã từ máy chủ ngoài')
     if PRIVATE_WORDS:
         ntext = norm(text)
         ltext = text.lower()

@@ -12,6 +12,22 @@
 !/icon-512.png
 !/pdf.min.js
 !/pdf.worker.min.js
+!/css/
+/css/*
+!/css/fonts.css
+!/css/style.css
+!/js/
+/js/*
+!/js/utils.js
+!/js/storage.js
+!/js/note-editor.js
+!/js/library-ui.js
+!/js/matrix.js
+!/js/pdf-reader.js
+!/js/app.js
+!/js/app-matrix.js
+!/js/app-batch.js
+!/js/app-reader.js
 
 # Tài liệu & tiện ích (nằm trong repo, không xuất bản). CHANGELOG/HƯỚNG DẪN chỉ để ở máy.
 !/start_local.bat
