@@ -1,0 +1,31 @@
+# Research Hub — DANH SÁCH TRẮNG
+# Mặc định bỏ qua MỌI THỨ trong thư mục này; chỉ theo dõi vỏ ứng dụng và công cụ kiểm tra.
+# Muốn thêm file mới vào repo: thêm dòng "!/<tên>" ở đây VÀ thêm tên vào tools/check_shell.py.
+/*
+
+# Vỏ ứng dụng (được xuất bản lên GitHub Pages)
+!/index.html
+!/manifest.webmanifest
+!/sw.js
+!/icon.svg
+!/icon-192.png
+!/icon-512.png
+
+# Tài liệu & tiện ích (nằm trong repo, không xuất bản). CHANGELOG/HƯỚNG DẪN chỉ để ở máy.
+!/start_local.bat
+!/.gitignore
+!/.gitattributes
+
+# Công cụ kiểm tra
+!/tools/
+/tools/*
+!/tools/check_shell.py
+!/.githooks/
+/.githooks/*
+!/.githooks/pre-commit
+!/.githooks/pre-push
+!/.github/
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/pages.yml

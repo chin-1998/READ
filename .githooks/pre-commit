@@ -1,0 +1,10 @@
+#!/bin/sh
+# Research Hub — chỉ cho commit "vỏ" ứng dụng; chặn dữ liệu kho và thông tin cá nhân.
+cd "$(git rev-parse --show-toplevel)" || exit 1
+for PY in python3 python py; do
+  if command -v "$PY" >/dev/null 2>&1 && "$PY" -c "import sys; sys.exit(0 if sys.version_info >= (3, 7) else 1)" >/dev/null 2>&1; then
+    exec "$PY" tools/check_shell.py --staged
+  fi
+done
+echo "[Research Hub] Không tìm thấy Python 3 để chạy kiểm tra — chặn commit cho an toàn." >&2
+exit 1

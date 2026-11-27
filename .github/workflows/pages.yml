@@ -1,0 +1,62 @@
+# Research Hub — kiểm tra rồi chỉ xuất bản 6 file vỏ ứng dụng lên GitHub Pages.
+# Bật: Settings → Pages → Build and deployment → Source: GitHub Actions
+name: Kiểm tra & xuất bản vỏ ứng dụng
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Kiểm tra không có dữ liệu cá nhân
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0          # lấy cả lịch sử để quét mọi commit
+          persist-credentials: false
+      - name: Quét file hiện tại
+        env:
+          RH_PRIVATE_WORDS: ${{ secrets.RH_PRIVATE_WORDS }}
+        run: python3 tools/check_shell.py --tree .
+      - name: Quét toàn bộ lịch sử commit
+        env:
+          RH_PRIVATE_WORDS: ${{ secrets.RH_PRIVATE_WORDS }}
+        run: python3 tools/check_shell.py --history
+
+  deploy:
+    name: Xuất bản 6 file vỏ
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Gom đúng các file vỏ ứng dụng
+        run: |
+          mkdir _site
+          cp index.html manifest.webmanifest sw.js icon.svg icon-192.png icon-512.png _site/
+          ls -la _site
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v5
