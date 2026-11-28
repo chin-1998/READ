@@ -28,6 +28,7 @@ Object.assign(App, {
 
     const activeDt = this.state.filters.docType;
     document.getElementById('batchDefaultDocType').value = (activeDt && activeDt !== 'all') ? activeDt : 'auto';
+    document.getElementById('batchChkOnlineLookup').checked = AppUtils.isAutoExternalLookupEnabled();
     document.getElementById('batchProgressWrap').classList.add('hidden');
     modal.classList.remove('hidden');
     this.renderBatchTable();
@@ -211,6 +212,8 @@ Object.assign(App, {
         if (localMeta.authors.length > 0) item.authors = localMeta.authors;
         if (localMeta.year) item.year = localMeta.year;
         if (localMeta.journal) item.journal = localMeta.journal;
+        if (localMeta.publisher) item.publisher = localMeta.publisher;
+        if (localMeta.edition) item.edition = localMeta.edition;
         if (localMeta.doi) item.doi = localMeta.doi;
         if (localMeta.isbn) item.isbn = localMeta.isbn;
         if (localMeta.isSupportingInfo) item.extraTags = ['SI'];
@@ -220,7 +223,9 @@ Object.assign(App, {
           if (item.doi) {
             try {
               const cr = await AppUtils.fetchMetadataByDoi(item.doi);
-              if (!item.forceDocType && cr.doc_type && cr.doc_type !== 'article') item.doc_type = cr.doc_type;
+              if (!item.forceDocType && cr.doc_type && !localMeta.hasExplicitThesis && localMeta.doc_type !== 'poster') {
+                item.doc_type = cr.doc_type;
+              }
               if (cr.title) item.title = localMeta.isSupportingInfo ? `[SI] ${cr.title}` : cr.title;
               if (cr.authors.length > 0) item.authors = cr.authors;
               if (cr.year) item.year = cr.year;
@@ -321,6 +326,7 @@ Object.assign(App, {
     ).join('');
 
     const getVenueVal = (item) => {
+      if (item.doc_type === 'thesis') return item.publisher || item.journal || '';
       if (item.doc_type === 'chapter') return item.book_title || item.journal || '';
       if (item.doc_type === 'book') return item.publisher || item.journal || '';
       if (item.doc_type === 'poster') return item.venue || item.journal || '';
@@ -368,7 +374,7 @@ Object.assign(App, {
       tr.querySelector('.b-venue').addEventListener('input', (e) => {
         const v = e.target.value.trim();
         if (item.doc_type === 'chapter') item.book_title = v;
-        else if (item.doc_type === 'book') item.publisher = v;
+        else if (item.doc_type === 'book' || item.doc_type === 'thesis') item.publisher = v;
         else if (item.doc_type === 'poster') item.venue = v;
         else item.journal = v;
       });
@@ -401,6 +407,7 @@ Object.assign(App, {
 
     let okCount = 0;
     const failedUids = new Set();
+    const createdLogEntries = [];
 
     for (let i = 0; i < targets.length; i++) {
       const item = targets[i];
@@ -426,10 +433,12 @@ Object.assign(App, {
           folders: sharedFolders,
           tags: mergedTags,
           status: sharedStatus,
-          pdfFile: item.file
+          pdfFile: item.file,
+          skipSyncLog: true
         };
         const created = await DriveStorage.addNewPaper(payload);
         this.state.papers.unshift(created);
+        createdLogEntries.push({ event: 'CREATE', id: created.id });
         okCount++;
       } catch (err) {
         failedUids.add(item.uid);
@@ -437,6 +446,11 @@ Object.assign(App, {
         item.statusMsg = 'Lưu thất bại: ' + err.message;
       }
       progFill.style.width = Math.round(((i + 1) / targets.length) * 100) + '%';
+    }
+
+    if (createdLogEntries.length > 0) {
+      await DriveStorage.appendSyncLogBatch(createdLogEntries);
+      this.scheduleSnapshotRefresh();
     }
 
     // Giữ lại các mục chưa chọn hoặc bị lỗi để người dùng kiểm tra

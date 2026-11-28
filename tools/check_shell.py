@@ -90,6 +90,21 @@ EMAIL_OK = re.compile(r'@(example\.(com|org)|users\.noreply\.github\.com)$|^nore
 CLIENT_ID_RE = re.compile(r"const DEFAULT_GDRIVE_CLIENT_ID = '([^']*)'")
 CLIENT_ID_OK = re.compile(r'^$|^\d{6,}-[0-9a-z]+\.apps\.googleusercontent\.com$')
 
+# v6.7.1: Danh sách trắng nghiêm ngặt cho CSP (không cho mở rộng connect-src/script-src ngoài ý muốn)
+ALLOWED_CONNECT_SRC = {
+    "'self'",
+    'https://www.googleapis.com',
+    'https://oauth2.googleapis.com',
+    'https://accounts.google.com',
+    'https://api.crossref.org',
+    'https://openlibrary.org',
+}
+ALLOWED_SCRIPT_SRC = {
+    "'self'",
+    "'unsafe-inline'",
+    'https://accounts.google.com',
+}
+
 PNG_TEXT_CHUNKS = {b'tEXt', b'iTXt', b'zTXt', b'eXIf', b'tIME'}
 
 # Trên GitHub Actions, log của repo public ai cũng đọc được → không in nguyên văn email / từ riêng tư
@@ -231,11 +246,46 @@ def check_content(path, data):
                 or not re.search(r'startsWith\(CACHE_PREFIX\)', text):
             errs.append('service worker phải chỉ xóa cache có tiền tố research-hub-shell- '
                         '(không xóa cache của app khác cùng origin) — không được gỡ bỏ')
+        if "cache: 'no-cache'" not in text:
+            errs.append("service worker thiếu cache: 'no-cache' để chống ghép tệp lệch phiên bản")
     if CHECK_REGRESSIONS and p == 'index.html':
-        if 'http-equiv="Content-Security-Policy"' not in text:
+        csp_m = re.search(r'<meta\s+http-equiv=(["\'])Content-Security-Policy\1\s+content=(["\'])(.*?)\2', text, re.I | re.S)
+        if not csp_m:
             errs.append('thiếu thẻ Content-Security-Policy (bảo vệ token Google Drive) — không được gỡ bỏ')
+        else:
+            directives = {}
+            for part in csp_m.group(3).split(';'):
+                toks = part.strip().split()
+                if toks:
+                    directives[toks[0].lower()] = set(toks[1:])
+            conn = directives.get('connect-src', set())
+            extra_conn = conn - ALLOWED_CONNECT_SRC
+            if not conn or extra_conn or any('*' in x for x in conn):
+                errs.append(f'CSP connect-src chứa nguồn lạ hoặc wildcard không được phép: {sorted(extra_conn or conn)}')
+            scr = directives.get('script-src', set())
+            extra_scr = scr - ALLOWED_SCRIPT_SRC
+            if not scr or extra_scr or any('*' in x for x in scr):
+                errs.append(f'CSP script-src chứa nguồn lạ không được phép: {sorted(extra_scr or scr)}')
+            for dname in ('style-src', 'font-src'):
+                vals = directives.get(dname, set())
+                if any('fonts.googleapis.com' in x or 'fonts.gstatic.com' in x for x in vals):
+                    errs.append(f'CSP {dname} vẫn mở sang Google Fonts dù phông đã nhúng offline')
+        if not re.search(r'<meta\s+name=["\']referrer["\']\s+content=["\'](?:strict-origin-when-cross-origin|no-referrer)["\']', text, re.I):
+            errs.append('thiếu thẻ <meta name="referrer"> bảo vệ địa chỉ nguồn khi mở liên kết ngoài')
         if re.search(r'<script[^>]+src=["\']https?://', text, re.I):
             errs.append('có <script src="http…"> nạp mã từ máy chủ ngoài')
+        # Kiểm tra đồng bộ hậu tố ?v= với phiên bản trên <title> và .badge-phase
+        ver_m = re.search(r'<span class="badge-phase">v([0-9.]+)</span>', text)
+        if not ver_m:
+            errs.append('thiếu nhãn phiên bản <span class="badge-phase">vX.Y</span>')
+        else:
+            ver = ver_m.group(1)
+            if f'(PWA v{ver})</title>' not in text:
+                errs.append(f'<title> chưa khớp phiên bản v{ver} của badge-phase')
+            local_refs = re.findall(r'(?:<link[^>]+rel=["\']stylesheet["\'][^>]+href=["\']|<script[^>]+src=["\'])(\./(?:css|js)/[^"\']+)["\']', text, re.I)
+            bad_refs = [r for r in local_refs if not r.endswith(f'?v={ver}')]
+            if not local_refs or bad_refs:
+                errs.append(f'thẻ CSS/JS cục bộ thiếu hoặc lệch hậu tố ?v={ver}: {bad_refs[:4]}')
     if CHECK_REGRESSIONS and p == 'js/storage.js':
         m = CLIENT_ID_RE.search(text)
         if m and not CLIENT_ID_OK.match(m.group(1)):

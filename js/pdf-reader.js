@@ -9,6 +9,18 @@ const PdfJsReader = {
   PREF_KEY: 'rh_pdf_engine',
   MAX_CANVAS_PX: 8000000,
   KEEP_MARGIN_PX: 1600,
+  HL_COLORS: {
+    yellow: { label: 'Vàng',     css: 'rgba(250, 204, 21, 0.44)', swatch: '#facc15' },
+    green:  { label: 'Xanh lá',  css: 'rgba(52, 211, 153, 0.42)', swatch: '#34d399' },
+    red:    { label: 'Đỏ hồng',  css: 'rgba(251, 113, 133, 0.40)', swatch: '#fb7185' }
+  },
+  _activeColor: (function () {
+    try { return localStorage.getItem('rh_hl_color') || 'yellow'; } catch { return 'yellow'; }
+  })(),
+  _highlights: [],
+  _onSelectionChangeCb: null,
+  _onHighlightClickCb: null,
+  _selCheckTimer: null,
   _libPromise: null,
   _worker: null,
   _session: 0,
@@ -30,12 +42,13 @@ const PdfJsReader = {
     return /iPad|iPhone|iPod|Android/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   },
 
-  // 'pdfjs' | 'native' — mặc định PDF.js trên iPad/điện thoại, khung nhúng của trình duyệt trên máy tính
+  // 'pdfjs' | 'native' — mặc định PDF.js trên iPad/điện thoại và trên HTTPS (GitHub Pages); localhost PC giữ native cho kiểm thử
   engine: function () {
     let pref = '';
     try { pref = localStorage.getItem(this.PREF_KEY) || ''; } catch {}
     if (pref === 'pdfjs' || pref === 'native') return pref;
-    return this.isTouchMobile() ? 'pdfjs' : 'native';
+    const isHttps = typeof location !== 'undefined' && location.protocol === 'https:';
+    return (this.isTouchMobile() || isHttps) ? 'pdfjs' : 'native';
   },
 
   isActive: function () {
@@ -70,6 +83,287 @@ const PdfJsReader = {
       }).catch((err) => { this._libPromise = null; throw err; });
     }
     return this._libPromise;
+  },
+
+  /** Trích văn bản thuần từng trang PDF tiết kiệm RAM (giải phóng trang ngay sau khi đọc) */
+  extractPlainText: async function (fileOrBlob, opts) {
+    const maxPages = (opts && opts.maxPages) || 40;
+    const maxCharsPerPage = (opts && opts.maxCharsPerPage) || 4000;
+    const lib = await this.ensureLib();
+    const data = new Uint8Array(await fileOrBlob.arrayBuffer());
+    const task = lib.getDocument({
+      data,
+      useWasm: false,
+      enableXfa: false,
+      disableWorkerRendering: true,
+      stopAtErrors: false
+    });
+    task.onPassword = () => { try { task.destroy(); } catch {} };
+
+    let doc = null;
+    const pagesOut = [];
+    try {
+      doc = await task.promise;
+      const limit = Math.min(doc.numPages || 0, maxPages);
+      for (let i = 1; i <= limit; i++) {
+        let page = null;
+        try {
+          page = await doc.getPage(i);
+          const tc = await page.getTextContent();
+          const txt = ((tc && tc.items) || [])
+            .map(it => (it && it.str) || '')
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+          pagesOut.push(txt.length > maxCharsPerPage ? txt.slice(0, maxCharsPerPage) : txt);
+        } finally {
+          if (page) { try { page.cleanup(); } catch {} }
+        }
+      }
+      return pagesOut;
+    } finally {
+      if (doc) { try { await doc.destroy(); } catch {} }
+      try { task.destroy(); } catch {}
+    }
+  },
+
+  /**
+   * v6.7.1: Phân tích sâu 1–3 trang đầu bằng PDF.js để giải mã font CID/ToUnicode,
+   * lấy XMP/Info nén (ObjStm), link DOI trong annotation, tiêu đề cỡ chữ lớn nhất, tác giả & tên trường đào tạo.
+   */
+  inspectFirstPages: async function (fileOrBlob, opts) {
+    const maxPages = (opts && opts.maxPages) || 3;
+    const out = {
+      numPages: 0,
+      info: {},
+      xmp: {},
+      annotDois: [],
+      pageTexts: [],
+      visualTitle: '',
+      visualAuthors: [],
+      institution: ''
+    };
+    const lib = await this.ensureLib();
+    const data = new Uint8Array(await fileOrBlob.arrayBuffer());
+    const task = lib.getDocument({
+      data,
+      useWasm: false,
+      enableXfa: false,
+      disableWorkerRendering: true,
+      stopAtErrors: false
+    });
+    task.onPassword = () => { try { task.destroy(); } catch {} };
+
+    let doc = null;
+    try {
+      doc = await task.promise;
+      out.numPages = doc.numPages || 0;
+
+      try {
+        const meta = await doc.getMetadata();
+        if (meta && meta.info) out.info = meta.info;
+        if (meta && meta.metadata && typeof meta.metadata.getAll === 'function') {
+          out.xmp = meta.metadata.getAll() || {};
+        }
+      } catch {}
+
+      const limit = Math.min(out.numPages, maxPages);
+      const pageLinesList = [];
+
+      for (let pNum = 1; pNum <= limit; pNum++) {
+        let page = null;
+        try {
+          page = await doc.getPage(pNum);
+          const vp = page.getViewport({ scale: 1 });
+          const pageH = vp.height || 800;
+
+          try {
+            const annots = await page.getAnnotations();
+            for (const an of (annots || [])) {
+              const u = String(an.url || an.unsafeUrl || '');
+              if (/doi\.org\/10\.\d{4,9}\//i.test(u) && !/crossmark|orcid\.org|creativecommons/i.test(u)) {
+                const d = AppUtils.normalizeDoi(u);
+                if (d && !out.annotDois.includes(d)) out.annotDois.push(d);
+              }
+            }
+          } catch {}
+
+          const tc = await page.getTextContent();
+          const rawItems = [];
+          for (const it of ((tc && tc.items) || [])) {
+            const str = String((it && it.str) || '');
+            if (!str.trim()) continue;
+            const tr = it.transform || [10, 0, 0, 10, 0, 0];
+            const fs = Math.hypot(tr[0] || 0, tr[1] || 0) || Math.abs(tr[3] || 0) || Number(it.height) || 10;
+            rawItems.push({
+              str,
+              x: Number(tr[4]) || 0,
+              y: Number(tr[5]) || 0,
+              w: Number(it.width) || (str.length * fs * 0.48),
+              fs
+            });
+          }
+
+          rawItems.sort((a, b) => (Math.abs(b.y - a.y) > Math.min(a.fs, b.fs) * 0.45) ? (b.y - a.y) : (a.x - b.x));
+          const lines = [];
+          for (const item of rawItems) {
+            let line = null;
+            for (let k = lines.length - 1; k >= Math.max(0, lines.length - 4); k--) {
+              if (Math.abs(lines[k].y - item.y) <= Math.max(2.5, Math.min(lines[k].fs, item.fs) * 0.48)) {
+                line = lines[k];
+                break;
+              }
+            }
+            if (!line) {
+              line = { y: item.y, fs: item.fs, parts: [item] };
+              lines.push(line);
+            } else {
+              line.parts.push(item);
+              if (item.fs > line.fs && /[\p{L}]/u.test(item.str)) line.fs = item.fs;
+            }
+          }
+
+          const builtLines = [];
+          for (const ln of lines) {
+            ln.parts.sort((a, b) => a.x - b.x);
+            let txt = '';
+            let prevEnd = null;
+            let prevStr = '';
+            for (const pt of ln.parts) {
+              if (prevEnd === null) {
+                txt = pt.str;
+              } else {
+                const gap = pt.x - prevEnd;
+                const glueNoSpace = gap < pt.fs * 0.28 ||
+                  ((/[\/\-–‐‑.:]$/.test(prevStr) || /^[\/\-–‐‑.,;:)]/.test(pt.str)) && gap < pt.fs * 0.45);
+                txt += (glueNoSpace ? '' : ' ') + pt.str;
+              }
+              prevEnd = pt.x + Math.max(0, pt.w);
+              prevStr = pt.str;
+            }
+            const clean = txt.replace(/\s+/g, ' ').trim();
+            if (clean) builtLines.push({ text: clean, y: ln.y, fs: ln.fs, relY: ln.y / pageH });
+          }
+
+          pageLinesList.push(builtLines);
+          out.pageTexts.push(builtLines.map(l => l.text).join('\n'));
+        } finally {
+          if (page) { try { page.cleanup(); } catch {} }
+        }
+      }
+
+      if (pageLinesList.length > 0) {
+        let targetIdx = 0;
+        const p1Text = out.pageTexts[0] || '';
+        if (pageLinesList.length > 1 &&
+            /(?:downloaded\s+from|see\s+discussions,\s+stats|terms\s+and\s+conditions|hal\s+id\s*:|this\s+pdf\s+is\s+a\s+selection)/i.test(p1Text) &&
+            pageLinesList[0].length < 18) {
+          targetIdx = 1;
+        }
+        const extracted = this._pickVisualTitleAndAuthors(pageLinesList[targetIdx]);
+        out.visualTitle = extracted.title;
+        out.visualAuthors = extracted.authors;
+      }
+
+      out.institution = this._detectInstitution(out.pageTexts.join('\n'));
+      return out;
+    } finally {
+      if (doc) { try { await doc.destroy(); } catch {} }
+      try { task.destroy(); } catch {}
+    }
+  },
+
+  _pickVisualTitleAndAuthors: function (lines) {
+    if (!Array.isArray(lines) || lines.length === 0) return { title: '', authors: [] };
+    const bannerRe = /^(?:contents?\s+lists?\s+available|journal\s+homepage|downloaded\s+from|published\s+(?:on|online)|received\s+\d|revised\s+\d|accepted\s+\d|available\s+online|cite\s+this|doi\s*:|https?:\/\/|www\.|©|copyright\b|open\s+access|creative\s+commons|tutorial\s+review|review\s+article|research\s+article|original\s+article|regular\s+paper|communication|letter\s+to\s+the\s+editor|letters?\b|feature\s+article|minireview|perspective|viewpoint|short\s+communication|rapid\s+communication|check\s+for\s+updates|science\s*direct|rsc\s*publishing|acs\s*publications|nature\s+publishing|springer\s*link|wiley\s+online|ieee\s+xplore|iop\s*publishing|elsevier\b)/i;
+    const mastheadWordsRe = /\b(?:journal|rev\.?|reviews?|lett\.?|letters?|transactions|proceedings|magazine|bulletin|annals|acta|physica|materials|science|publishing|press|elsevier|springer|wiley|macmillan)\b/i;
+
+    const cands = [];
+    for (let i = 0; i < lines.length; i++) {
+      const ln = lines[i];
+      if (ln.relY < 0.20) continue;
+      const t = ln.text;
+      if (t.length < 4 || t.length > 220) continue;
+      if (!/[\p{L}]/u.test(t)) continue;
+      if (bannerRe.test(t)) continue;
+      if (/^\d+\s*\(\d{4}\)\s*[\d–-]+$/.test(t) || /^vol\.?\s*\d+/i.test(t) || /^issn\b/i.test(t)) continue;
+      cands.push({ idx: i, ...ln });
+    }
+    if (cands.length === 0) return { title: '', authors: [] };
+
+    const blocks = [];
+    for (let i = 0; i < cands.length; i++) {
+      const start = cands[i];
+      const grp = [start];
+      let j = i + 1;
+      while (j < cands.length && grp.length < 5) {
+        const prev = grp[grp.length - 1];
+        const cur = cands[j];
+        if (cur.idx - prev.idx > 2) break;
+        const fsRatio = Math.min(cur.fs, start.fs) / Math.max(cur.fs, start.fs);
+        const dy = Math.abs(prev.y - cur.y);
+        if (fsRatio >= 0.88 && dy <= Math.max(start.fs, cur.fs) * 2.6) {
+          grp.push(cur);
+          j++;
+        } else {
+          break;
+        }
+      }
+      const text = grp.map(x => x.text).join(' ').replace(/-\s+([a-z])/g, '$1').replace(/\s+/g, ' ').trim();
+      const words = text.split(/\s+/).filter(Boolean);
+      const avgFs = grp.reduce((s, x) => s + x.fs, 0) / grp.length;
+      const topMasthead = grp.length === 1 && start.relY > 0.83 && words.length <= 5 &&
+        (mastheadWordsRe.test(text) || text === text.toUpperCase());
+      const thesisLabelOnly = /^(?:ph\.?d\.?\s+thesis|doctoral\s+dissertation|master'?s?\s+thesis|博士論文|修士論文|学位論文|博士学位論文)$/iu.test(text);
+      if (!thesisLabelOnly) {
+        let score = avgFs;
+        if (text.length >= 24 && words.length >= 4) score *= 1.38;
+        else if (text.length < 14 && words.length <= 2) score *= 0.72;
+        if (topMasthead) score *= 0.55;
+        blocks.push({ text, score, endIdx: grp[grp.length - 1].idx, avgFs });
+      }
+      i = j - 1;
+    }
+
+    if (blocks.length === 0) return { title: '', authors: [] };
+    blocks.sort((a, b) => b.score - a.score);
+    const best = blocks[0];
+
+    const authors = [];
+    for (let k = best.endIdx + 1; k <= Math.min(lines.length - 1, best.endIdx + 4); k++) {
+      const lt = lines[k].text;
+      if (!lt || lt.length < 4 || lt.length > 180) continue;
+      if (/^(?:abstract|tóm\s+tắt|1\.?\s*introduction|department\s+of|school\s+of|faculty\s+of|institute\s+of|university\b|received\b|keywords?\b)/i.test(lt)) break;
+      if (/\b(?:university|institute|laboratory|department|hospital|center|centre|college|street|road|email|@)\b/i.test(lt)) continue;
+      const parts = lt
+        .replace(/[*†‡§¶‖#]+/g, '')
+        .replace(/(?<=[A-Za-zÀ-ỹ])\d+(?:\s*[,–-]\s*\d+)*(?=\s*(?:,|and\b|&|$))/g, '')
+        .split(/\s*(?:,|;|\band\b|&)\s*/i)
+        .map(s => s.replace(/^\d+|\d+$/g, '').trim())
+        .filter(s => s.length >= 3 && s.length <= 45 && /^[A-ZÀ-Ỹ][\p{L}.'\-\s]+$/u.test(s) && s.split(/\s+/).length <= 5);
+      if (parts.length >= 1 && (parts.length >= 2 || lines[k].fs < best.avgFs * 0.92)) {
+        authors.push(...parts);
+        break;
+      }
+    }
+
+    return { title: best.text, authors: authors.slice(0, 20) };
+  },
+
+  _detectInstitution: function (text) {
+    if (!text) return '';
+    const lines = String(text).split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    for (const rawLn of lines.slice(0, 60)) {
+      if (rawLn.length > 130) continue;
+      const ln = rawLn.replace(/^.*?\b(?:submitted|presented)\s+(?:in\s+partial\s+fulfillment\s+.*?\s+)?to\s+(?:the\s+(?:faculty|graduate\s+school|department|school)\s+of\s+.*?\s+(?:at|of)\s+(?:the\s+)?|the\s+)?/i, '').trim();
+      const en = ln.match(/\b((?:(?:The\s+)?University\s+of\s+[A-Z][A-Za-z&.'\-\s]{2,40}|(?:[A-Z][A-Za-z&.'\-]+(?:\s+(?:of|and|for|the|at|in|de|&)\s+|\s+)){1,6}(?:University|Institute\s+of\s+Technology|Polytechnic\s+Institute)))\b/);
+      if (en && !/press|publishing|copyright/i.test(en[1])) return en[1].replace(/\s+/g, ' ').trim();
+      const vi = ln.match(/\b((?:Trường\s+)?Đại\s+học\s+[\p{L}\s–-]{3,55}|Học\s+viện\s+[\p{L}\s–-]{3,55})/iu);
+      if (vi) return vi[1].replace(/\s+/g, ' ').trim();
+      const jp = ln.match(/([\u4E00-\u9FFF]{2,20}(?:大学大学院|大学))/u);
+      if (jp) return jp[1];
+    }
+    return '';
   },
 
   open: async function (stage, blob, opts) {
@@ -162,6 +456,9 @@ const PdfJsReader = {
     }
 
     this._paperId = (opts && opts.paperId) || '';
+    this._highlights = Array.isArray(opts && opts.highlights) ? opts.highlights : [];
+    this._onSelectionChangeCb = (opts && typeof opts.onTextSelected === 'function') ? opts.onTextSelected : null;
+    this._onHighlightClickCb = (opts && typeof opts.onHighlightClick === 'function') ? opts.onHighlightClick : null;
     this._curPage = 1;
     this._searchQuery = '';
     this._searchMatches = [];
@@ -179,6 +476,7 @@ const PdfJsReader = {
 
     scroller.addEventListener('scroll', () => this._updateIndicator(), { passive: true });
     this._bindPinch(scroller);
+    this._bindSelectionAndZoom(scroller);
 
     const initialPage = (opts && opts.initialPage) || this.getSavedPage(this._paperId);
     if (initialPage && initialPage > 1 && initialPage <= doc.numPages) {
@@ -335,6 +633,7 @@ const PdfJsReader = {
       p.el.textContent = '';
       p.el.appendChild(canvas);
       p.el.classList.add('rendered');
+      this._renderSavedHighlights(p);
       this._renderTextLayer(p, cssScale, session);
     } catch (err) {
       p.task = null;
@@ -355,6 +654,7 @@ const PdfJsReader = {
     if (p.task) { try { p.task.cancel(); } catch {} p.task = null; }
     if (p.canvas) { this._freeCanvas(p.canvas); p.canvas = null; }
     this._dropTextLayer(p);
+    p.hlLayerDiv = null;
     p.renderedScale = 0;
     p.el.classList.remove('rendered', 'failed');
     p.el.textContent = '';
@@ -618,14 +918,220 @@ const PdfJsReader = {
     scroller.addEventListener('gestureend', onEnd);
   },
 
+  /** v6.7.1: Cập nhật danh sách highlight đang hiển thị mà không cần vẽ lại canvas PDF */
+  setHighlights: function (highlightsList, flashHlId) {
+    this._highlights = Array.isArray(highlightsList) ? highlightsList : [];
+    for (const p of this.pages) {
+      if (p.canvas) this._renderSavedHighlights(p, flashHlId);
+    }
+  },
+
+  _renderSavedHighlights: function (p, flashHlId) {
+    if (!p || !p.el) return;
+    if (p.hlLayerDiv) { p.hlLayerDiv.remove(); p.hlLayerDiv = null; }
+    const pageHls = (this._highlights || []).filter(h => h && Number(h.page) === p.num && Array.isArray(h.rects) && h.rects.length > 0);
+    if (pageHls.length === 0) return;
+
+    const layer = document.createElement('div');
+    layer.className = 'pdfjs-hl-layer';
+    layer.setAttribute('aria-hidden', 'true');
+
+    for (const hl of pageHls) {
+      const colInfo = this.HL_COLORS[hl.color] || this.HL_COLORS.yellow;
+      const isFlash = flashHlId && hl.id === flashHlId;
+      for (const r of hl.rects) {
+        if (!Array.isArray(r) || r.length < 4) continue;
+        const [nx, ny, nw, nh] = r;
+        const box = document.createElement('div');
+        box.className = 'pdfjs-user-hl' + (isFlash ? ' hl-flash' : '');
+        box.style.left = (nx * 100).toFixed(3) + '%';
+        box.style.top = (ny * 100).toFixed(3) + '%';
+        box.style.width = (nw * 100).toFixed(3) + '%';
+        box.style.height = (nh * 100).toFixed(3) + '%';
+        box.style.backgroundColor = colInfo.css;
+        layer.appendChild(box);
+      }
+    }
+
+    // Đặt ngay sau canvas (dưới .textLayer) để chữ đen sắc nét và không cản thao tác kéo chọn chữ bằng ngón tay trên iPad
+    if (p.textLayerDiv && p.textLayerDiv.parentNode === p.el) {
+      p.el.insertBefore(layer, p.textLayerDiv);
+    } else {
+      p.el.appendChild(layer);
+    }
+    p.hlLayerDiv = layer;
+  },
+
+  /** Đọc vùng chữ đang bôi đen trên trang PDF -> trả về { pageNum, text, rects, anchorRect } */
+  getCurrentSelectionPayload: function () {
+    if (!this.scroller) return null;
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
+    const range = sel.getRangeAt(0);
+    if (!this.scroller.contains(range.commonAncestorContainer)) return null;
+
+    const rawText = sel.toString()
+      .replace(/([A-Za-zÀ-ỹ])-\s*\r?\n\s*([a-zà-ỹ])/g, '$1$2')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (rawText.length < 2) return null;
+
+    let startEl = range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement;
+    const pageEl = startEl && startEl.closest('.pdfjs-page');
+    if (!pageEl) return null;
+    const pageNum = Number(pageEl.dataset.page) || 1;
+    const pageRect = pageEl.getBoundingClientRect();
+    if (pageRect.width < 20 || pageRect.height < 20) return null;
+
+    const rawRects = Array.from(range.getClientRects()).filter(r =>
+      r.width >= 1.5 &&
+      r.height >= 2 &&
+      r.height < pageRect.height * 0.20 &&
+      r.bottom > pageRect.top + 1 &&
+      r.top < pageRect.bottom - 1 &&
+      r.right > pageRect.left + 1 &&
+      r.left < pageRect.right - 1
+    );
+    if (rawRects.length === 0) return null;
+
+    rawRects.sort((a, b) => (Math.abs(a.top - b.top) <= Math.min(a.height, b.height) * 0.55) ? (a.left - b.left) : (a.top - b.top));
+
+    const merged = [];
+    for (const r of rawRects) {
+      const cl = {
+        left: Math.max(pageRect.left, r.left),
+        top: Math.max(pageRect.top, r.top),
+        right: Math.min(pageRect.right, r.right),
+        bottom: Math.min(pageRect.bottom, r.bottom)
+      };
+      const h = cl.bottom - cl.top;
+      if (cl.right - cl.left < 1 || h < 1) continue;
+      const last = merged[merged.length - 1];
+      const lastH = last ? (last.bottom - last.top) : 0;
+      if (last && Math.abs(cl.top - last.top) <= Math.min(h, lastH) * 0.55 && cl.left <= last.right + Math.max(h, lastH) * 1.4) {
+        last.left = Math.min(last.left, cl.left);
+        last.top = Math.min(last.top, cl.top);
+        last.right = Math.max(last.right, cl.right);
+        last.bottom = Math.max(last.bottom, cl.bottom);
+      } else {
+        merged.push(cl);
+      }
+    }
+    if (merged.length === 0) return null;
+
+    const round4 = (v) => Math.max(0, Math.min(1, Math.round(v * 10000) / 10000));
+    const normRects = merged.map(m => [
+      round4((m.left - pageRect.left) / pageRect.width),
+      round4((m.top - pageRect.top) / pageRect.height),
+      round4((m.right - m.left) / pageRect.width),
+      round4((m.bottom - m.top) / pageRect.height)
+    ]);
+
+    const first = merged[0];
+    const last = merged[merged.length - 1];
+    const anchorRect = {
+      left: Math.min(...merged.map(m => m.left)),
+      right: Math.max(...merged.map(m => m.right)),
+      top: first.top,
+      bottom: last.bottom
+    };
+
+    return { pageNum, text: rawText, rects: normRects, anchorRect };
+  },
+
+  _selListenerBound: false,
+  _activePointerDown: false,
+
+  _bindSelectionAndZoom: function (scroller) {
+    scroller.addEventListener('wheel', (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.15 : -0.15;
+      const z = this.setZoom(this.zoom + delta);
+      if (typeof App !== 'undefined' && App.state) {
+        App.state.readerZoom = z;
+        const lbl = document.getElementById('readerZoomVal');
+        if (lbl) lbl.textContent = Math.round(z * 100) + '%';
+      }
+    }, { passive: false });
+
+    const checkSel = () => {
+      if (!this.scroller || typeof this._onSelectionChangeCb !== 'function') return;
+      const payload = this.getCurrentSelectionPayload();
+      this._onSelectionChangeCb(payload);
+    };
+
+    scroller.addEventListener('pointerdown', () => { this._activePointerDown = true; }, { passive: true });
+    scroller.addEventListener('scroll', () => {
+      if (typeof this._onSelectionChangeCb === 'function' && !this.getCurrentSelectionPayload()) {
+        this._onSelectionChangeCb(null);
+      }
+    }, { passive: true });
+
+    scroller.addEventListener('pointerup', (e) => {
+      this._activePointerDown = false;
+      setTimeout(() => {
+        const payload = this.getCurrentSelectionPayload();
+        if (payload) {
+          if (typeof this._onSelectionChangeCb === 'function') this._onSelectionChangeCb(payload);
+          return;
+        }
+        if (typeof this._onSelectionChangeCb === 'function') this._onSelectionChangeCb(null);
+
+        // Chạm nhẹ / bấm vào một vết highlight đã lưu -> mở thanh thao tác nhanh cho vết đó
+        if (typeof this._onHighlightClickCb === 'function') {
+          const pageEl = e.target && e.target.closest && e.target.closest('.pdfjs-page');
+          if (!pageEl) return;
+          const pNum = Number(pageEl.dataset.page) || 0;
+          const rect = pageEl.getBoundingClientRect();
+          if (!pNum || rect.width < 20 || rect.height < 20) return;
+          const nx = (e.clientX - rect.left) / rect.width;
+          const ny = (e.clientY - rect.top) / rect.height;
+          const pad = this.isTouchMobile() ? 0.012 : 0.005;
+          const hit = (this._highlights || []).find(h =>
+            Number(h.page) === pNum &&
+            Array.isArray(h.rects) &&
+            h.rects.some(r => nx >= r[0] - pad && nx <= r[0] + r[2] + pad && ny >= r[1] - pad && ny <= r[1] + r[3] + pad)
+          );
+          if (hit) {
+            this._onHighlightClickCb(hit, { left: e.clientX - 20, right: e.clientX + 20, top: e.clientY - 14, bottom: e.clientY + 14 });
+          }
+        }
+      }, 35);
+    });
+
+    scroller.addEventListener('keyup', () => setTimeout(checkSel, 25));
+
+    // Safari iPadOS: khi người dùng kéo hai mấu tròn xanh (selection handles) để mở rộng vùng chọn,
+    // trình duyệt phát selectionchange mà đôi khi không phát pointerup trên trang -> cập nhật thanh nổi theo nhịp dừng kéo.
+    if (!this._selListenerBound) {
+      this._selListenerBound = true;
+      document.addEventListener('selectionchange', () => {
+        if (!this.scroller || typeof this._onSelectionChangeCb !== 'function') return;
+        clearTimeout(this._selCheckTimer);
+        this._selCheckTimer = setTimeout(() => {
+          if (!this.scroller || this._activePointerDown) return;
+          const payload = this.getCurrentSelectionPayload();
+          if (payload) this._onSelectionChangeCb(payload);
+          else this._onSelectionChangeCb(null);
+        }, 220);
+      });
+    }
+  },
+
   close: function () {
     this._session++;
     clearTimeout(this._relayoutTimer);
     clearTimeout(this._savePageTimer);
+    clearTimeout(this._selCheckTimer);
+    this._activePointerDown = false;
     this._searchQuery = '';
     this._searchMatches = [];
     this._searchIdx = -1;
     this._paperId = '';
+    this._highlights = [];
+    this._onSelectionChangeCb = null;
+    this._onHighlightClickCb = null;
     if (this.io) { this.io.disconnect(); this.io = null; }
     if (this.ro) { this.ro.disconnect(); this.ro = null; }
     this.pages.forEach(p => {

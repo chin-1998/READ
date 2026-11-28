@@ -4,8 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="color-scheme" content="light dark" />
-  <!-- v6.3.1: Chỉ cho app nạp code từ chính nó + Google Identity, và chỉ gửi dữ liệu tới Google Drive API, Crossref, Open Library -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://accounts.google.com https://*.googleusercontent.com https://*.gstatic.com; connect-src 'self' https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com https://api.crossref.org https://openlibrary.org; frame-src 'self' blob: https://accounts.google.com; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; object-src 'self' blob:; base-uri 'self'; form-action 'self'" />
+  <!-- v6.7.1: Chỉ cho app nạp code từ chính nó + Google Identity, phông chữ offline 100%, không lộ đường dẫn qua Referer -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com; font-src 'self' data:; img-src 'self' data: blob: https://accounts.google.com https://*.googleusercontent.com https://*.gstatic.com; connect-src 'self' https://www.googleapis.com https://oauth2.googleapis.com https://accounts.google.com https://api.crossref.org https://openlibrary.org; frame-src 'self' blob: https://accounts.google.com; worker-src 'self'; manifest-src 'self'; media-src 'self' blob:; object-src 'self' blob:; base-uri 'self'; form-action 'self'" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
   <meta name="theme-color" content="#9b1c1c" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -13,7 +14,7 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Crect x='3' y='2.5' width='12' height='2.6' rx='1' fill='%239b1c1c' opacity='.45'/%3E%3Crect x='2' y='6.6' width='14' height='2.6' rx='1' fill='%239b1c1c' opacity='.72'/%3E%3Crect x='1' y='10.7' width='16' height='4.8' rx='1.2' fill='%239b1c1c'/%3E%3C/svg%3E" />
-  <title>Research Hub — Quản lý tài liệu khoa học (PWA v6.7)</title>
+  <title>Research Hub — Quản lý tài liệu khoa học (PWA v6.7.1)</title>
   <script>
     /* Chọn nền sáng/tối trước khi vẽ trang (tránh nháy màu). Chưa chọn → theo hệ điều hành. */
     (function () {
@@ -30,13 +31,14 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="./css/fonts.css" />
-  <link rel="stylesheet" href="./css/style.css" />
+  <link rel="stylesheet" href="./css/fonts.css?v=6.7.1" />
+  <link rel="stylesheet" href="./css/style.css?v=6.7.1" />
 </head>
 <body>
   <!-- BỘ ICON SVG DÙNG CHUNG (thay emoji, hiển thị giống nhau trên mọi máy) -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
     <defs>
+      <symbol id="i-grad" viewBox="0 0 24 24"><path d="M12 4.5L2.5 9.2 12 14l9.5-4.8L12 4.5z"/><path d="M6.5 11.4v4.8c0 1.6 2.5 2.8 5.5 2.8s5.5-1.2 5.5-2.8v-4.8M21.5 9.2v6"/></symbol>
       <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
       <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3"/></symbol>
       <symbol id="i-sync" viewBox="0 0 24 24"><path d="M19.5 10.5A7.7 7.7 0 0 0 6 6.6L4.5 8.2M4.5 4v4.2h4.2M4.5 13.5A7.7 7.7 0 0 0 18 17.4l1.5-1.6M19.5 20v-4.2h-4.2"/></symbol>
@@ -88,7 +90,7 @@
           <rect x="1" y="10.7" width="16" height="4.8" rx="1.2" fill="var(--accent-ink)"/>
         </svg>
         <strong>Research Hub</strong>
-        <span class="badge-phase">v6.7</span>
+        <span class="badge-phase">v6.7.1</span>
       </div>
 
       <!-- NÚT CHUYỂN KHO GỐC -->
@@ -102,7 +104,7 @@
           <div class="ws-drop-header">Kho Google Drive gần đây</div>
           <div id="workspaceList" class="ws-drop-list"></div>
           <div class="ws-drop-footer">
-            <button id="btnAddNewWorkspace" class="btn btn-outline btn-sm">
+            <button id="btnAddNewWorkspace" class="btn btn-outline btn-sm hidden">
               <svg class="ic"><use href="#i-folder"/></svg> Mở thư mục trên máy…
             </button>
             <button id="btnOpenCloudModalFromDrop" class="btn btn-outline btn-sm">
@@ -113,7 +115,8 @@
             </button>
           </div>
           <div class="ws-drop-cache">
-            <label class="ws-cache-toggle"><input type="checkbox" id="chkOfflineCache" /> Lưu bản đệm để xem khi mất mạng (chỉ trên máy này)</label>
+            <label class="ws-cache-toggle"><input type="checkbox" id="chkOfflineCache" /> Lưu bản đệm để xem khi mất mạng (chỉ trên thiết bị này)</label>
+            <label class="ws-cache-toggle"><input type="checkbox" id="chkAutoExternalLookup" /> Tự tra Crossref / Open Library khi quét tệp hoặc dán DOI</label>
             <button type="button" id="btnClearOfflineCache" class="btn btn-ghost btn-sm">Xóa bộ đệm trên máy này</button>
           </div>
         </div>
@@ -143,7 +146,7 @@
       </button>
       <button id="btnDeviceName" class="btn btn-ghost" title="Đổi tên thiết bị ghi trong nhật ký đồng bộ">
         <svg class="ic"><use href="#i-device"/></svg>
-        <span id="deviceLabel">PC</span>
+        <span id="deviceLabel">iPad</span>
       </button>
       <button id="btnTheme" class="btn-icon" title="Chuyển nền sáng / tối" aria-label="Chuyển nền sáng / tối">
         <svg class="ic"><use id="themeIconUse" href="#i-moon"/></svg>
@@ -175,19 +178,15 @@
     <div id="sessionBannerActions" class="session-banner-actions"></div>
   </div>
 
-  <!-- MÀN HÌNH KẾT NỐI KHO TÀI LIỆU (LOCAL PC HOẶC GOOGLE DRIVE RIÊNG) -->
+  <!-- MÀN HÌNH KẾT NỐI KHO TÀI LIỆU (CHUYÊN IPAD & GOOGLE DRIVE RIÊNG) -->
   <main id="welcomeScreen" class="welcome-screen">
     <div class="welcome-card">
       <h1>Kết nối kho tài liệu</h1>
       <p>
-        Kho của ai người đó giữ — ứng dụng không dùng máy chủ trung tâm.
-        Trên <strong>iPad / đa thiết bị</strong>, kết nối thẳng vào Google Drive cá nhân; trên <strong>PC Chrome/Edge</strong>, có thể mở trực tiếp thư mục cục bộ offline 100%.
+        Kho của ai người đó giữ — ứng dụng đọc/ghi trực tiếp giữa trình duyệt trên <strong>iPad</strong> và <strong>Google Drive cá nhân</strong> của bạn, không qua máy chủ trung gian.
       </p>
 
-      <div id="browserWarning" class="welcome-note-muted hidden">
-        Trình duyệt này không hỗ trợ mở thư mục ổ đĩa trực tiếp (như Safari trên iPad).
-        Hãy dùng nút <strong>Kết nối Google Drive riêng</strong> bên dưới để đọc/ghi thẳng kho <code>My Drive/Paper</code> của bạn.
-      </div>
+      <div id="browserWarning" class="welcome-note-muted hidden"></div>
 
       <div id="iosInstallHint" class="ios-install-hint hidden">
         <strong>Cài thành App trên iPad:</strong> Bấm nút <strong>Chia sẻ</strong> (ô vuông mũi tên lên) trên thanh Safari → chọn <strong>Thêm vào Màn hình chính (Add to Home Screen)</strong>.
@@ -203,9 +202,9 @@
           <svg class="ic"><use href="#i-cloud"/></svg>
           <span>Kết nối Google Drive riêng</span>
         </button>
-        <button id="btnPickFolder" class="btn btn-outline">
+        <button id="btnPickFolder" class="btn btn-outline hidden">
           <svg class="ic"><use href="#i-folder"/></svg>
-          <span id="pickFolderLabel">Chọn thư mục trên máy (PC)</span>
+          <span id="pickFolderLabel">Chọn thư mục cục bộ</span>
         </button>
       </div>
 
@@ -368,7 +367,7 @@
           <button type="button" id="btnReaderOpenTab" class="btn btn-outline btn-sm" title="Mở tệp ở tab trình duyệt riêng">
             <svg class="ic"><use href="#i-external"/></svg><span class="btn-label-wide">Tab mới</span>
           </button>
-          <a id="btnReaderOpenDrive" class="btn btn-outline btn-sm hidden" href="#" target="_blank" rel="noopener" style="text-decoration:none;" title="Mở trên ứng dụng Google Drive / PDF Expert (hỗ trợ Apple Pencil)">
+          <a id="btnReaderOpenDrive" class="btn btn-outline btn-sm hidden" href="#" target="_blank" rel="noopener noreferrer" style="text-decoration:none;" title="Mở trên ứng dụng Google Drive / PDF Expert (hỗ trợ Apple Pencil)">
             <svg class="ic"><use href="#i-cloud"/></svg><span>Drive</span>
           </a>
           <button type="button" id="btnCloseReader" class="btn-icon" title="Đóng trình đọc (Esc)" aria-label="Đóng trình đọc">
@@ -383,6 +382,7 @@
         <button type="button" id="btnReaderFindNext" class="btn btn-outline btn-sm" title="Kết quả tiếp" aria-label="Kết quả tiếp">↓</button>
         <button type="button" id="btnReaderFindClose" class="btn-icon" title="Đóng thanh tìm" aria-label="Đóng thanh tìm"><svg class="ic"><use href="#i-x"/></svg></button>
       </div>
+      <div id="pdfSelPopup" class="pdf-sel-popup hidden" role="toolbar" aria-label="Công cụ đánh dấu PDF"></div>
       <div id="readerStage" class="reader-stage"></div>
       <div id="readerIpadBar" class="reader-ipad-bar hidden">
         <span>Trên Safari iPad, nếu cần cuộn nhiều trang hoặc ghi chú bằng Apple Pencil, bấm <strong>Drive</strong> hoặc <strong>Tab mới</strong>.</span>
@@ -429,6 +429,7 @@
             <label for="inpDocType">Loại tài liệu</label>
             <select id="inpDocType">
               <option value="article">Bài báo</option>
+              <option value="thesis">Chuyên khảo học vị</option>
               <option value="chapter">Chương sách</option>
               <option value="book">Sách</option>
               <option value="poster">Poster</option>
@@ -488,6 +489,18 @@
           <div id="grpEdition" class="form-group flex-1 hidden">
             <label for="inpEdition">Tái bản / Ấn bản</label>
             <input type="text" id="inpEdition" placeholder="2nd ed." />
+          </div>
+        </div>
+
+        <!-- Trường riêng cho Chuyên khảo học vị -->
+        <div id="rowThesisFields" class="form-row hidden">
+          <div class="form-group flex-2">
+            <label for="inpThesisSchool">Cơ sở đào tạo / Viện</label>
+            <input type="text" id="inpThesisSchool" placeholder="VD: Tên cơ sở đào tạo / viện nghiên cứu" />
+          </div>
+          <div class="form-group flex-1">
+            <label for="inpThesisDegree">Cấp học vị</label>
+            <input type="text" id="inpThesisDegree" placeholder="PhD / Master's" />
           </div>
         </div>
 
@@ -675,6 +688,7 @@
               <select id="batchDefaultDocType">
                 <option value="auto">Tự nhận diện theo file</option>
                 <option value="article">Bài báo</option>
+                <option value="thesis">Chuyên khảo học vị</option>
                 <option value="chapter">Chương sách</option>
                 <option value="book">Sách</option>
                 <option value="poster">Poster</option>
@@ -701,7 +715,7 @@
               <div id="batchFolderCheckboxes" class="folder-checkbox-grid" style="margin-bottom:0;"></div>
             </div>
             <label class="batch-inline-check">
-              <input type="checkbox" id="batchChkOnlineLookup" checked />
+              <input type="checkbox" id="batchChkOnlineLookup" />
               <span>Tự tra Crossref / Open Library (giãn cách 300 ms)</span>
             </label>
           </div>
@@ -829,15 +843,15 @@
   <!-- THÔNG BÁO NỔI -->
   <div id="toastContainer" class="toast-container" role="status" aria-live="polite"></div>
 
-  <script src="./js/utils.js"></script>
-  <script src="./js/storage.js"></script>
-  <script src="./js/note-editor.js"></script>
-  <script src="./js/library-ui.js"></script>
-  <script src="./js/matrix.js"></script>
-  <script src="./js/pdf-reader.js"></script>
-  <script src="./js/app.js"></script>
-  <script src="./js/app-matrix.js"></script>
-  <script src="./js/app-batch.js"></script>
-  <script src="./js/app-reader.js"></script>
+  <script src="./js/utils.js?v=6.7.1"></script>
+  <script src="./js/storage.js?v=6.7.1"></script>
+  <script src="./js/note-editor.js?v=6.7.1"></script>
+  <script src="./js/library-ui.js?v=6.7.1"></script>
+  <script src="./js/matrix.js?v=6.7.1"></script>
+  <script src="./js/pdf-reader.js?v=6.7.1"></script>
+  <script src="./js/app.js?v=6.7.1"></script>
+  <script src="./js/app-matrix.js?v=6.7.1"></script>
+  <script src="./js/app-batch.js?v=6.7.1"></script>
+  <script src="./js/app-reader.js?v=6.7.1"></script>
 </body>
 </html>

@@ -348,7 +348,7 @@ const GDriveCloud = {
     const bodyBlob = isText ? new Blob([data], { type: contentType }) : data;
 
     if (existingFileId) {
-      const url = `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(existingFileId)}?uploadType=media&fields=id,name,mimeType,size`;
+      const url = `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(existingFileId)}?uploadType=media&fields=id,name,mimeType,size,modifiedTime`;
       return this.apiJson(url, {
         method: 'PATCH',
         headers: { 'Content-Type': contentType },
@@ -364,7 +364,7 @@ const GDriveCloud = {
       bodyBlob,
       `\r\n--${boundary}--`
     ]);
-    const url = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size';
+    const url = 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size,modifiedTime';
     return this.apiJson(url, {
       method: 'POST',
       headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
@@ -396,6 +396,8 @@ const GDriveCloud = {
       name: meta.name,
       id: meta.id || null,
       mimeType: meta.mimeType || '',
+      modifiedTime: meta.modifiedTime || '',
+      size: Number(meta.size) || 0,
       getFile: async function () {
         if (!this.id) {
           const e = new Error('Tệp chưa tồn tại trên Google Drive: ' + this.name);
@@ -416,7 +418,8 @@ const GDriveCloud = {
             const saved = await api.uploadFile(parentDir.id, self.id, self.name, payload == null ? '' : payload, mime);
             self.id = saved.id;
             self.mimeType = saved.mimeType || mime;
-            parentDir._upsertCache({ id: saved.id, name: self.name, mimeType: self.mimeType });
+            self.modifiedTime = saved.modifiedTime || '';
+            parentDir._upsertCache({ id: saved.id, name: self.name, mimeType: self.mimeType, modifiedTime: self.modifiedTime, size: Number(saved.size) || 0 });
           }
         };
       }
@@ -721,6 +724,7 @@ const OfflineCache = {
   clearAll: async function (includeDrafts) {
     // v6.6.1: trang đang đọc dở (mã bài = tác giả + từ khóa tiêu đề) cũng là dấu vết trên máy → dọn cùng
     if (typeof PdfJsReader !== 'undefined') PdfJsReader.clearSavedPages();
+    if (typeof DriveStorage !== 'undefined' && DriveStorage._memMetaCache) DriveStorage._memMetaCache.clear();
     const stores = [this.SNAP_STORE, this.NOTE_STORE].concat(includeDrafts ? [this.DRAFT_STORE] : []);
     await this._tx(stores, 'readwrite', (tx) => {
       stores.forEach(n => tx.objectStore(n).clear());
@@ -740,6 +744,11 @@ const OfflineCache = {
 
   clearWorkspace: async function (wsKey) {
     if (!wsKey) return;
+    if (typeof DriveStorage !== 'undefined' && DriveStorage._memMetaCache) {
+      for (const k of Array.from(DriveStorage._memMetaCache.keys())) {
+        if (k.startsWith(wsKey + '::')) DriveStorage._memMetaCache.delete(k);
+      }
+    }
     try {
       const db = await this._open();
       await new Promise((resolve, reject) => {
@@ -769,6 +778,7 @@ const DriveStorage = {
   rootHandle: null,
   mode: 'local', // 'local' | 'gdrive'
   activeWorkspaceKey: null,
+  _memMetaCache: new Map(), // bộ nhớ tạm theo phiên: wsKey::name -> { sig, meta }
   SUBDIRS: ['_system', 'papers', 'meta', 'notes', 'figures', 'backups', '_trash'],
 
   isCloudMode: function () {
@@ -782,6 +792,18 @@ const DriveStorage = {
 
   isSupported: function () {
     return typeof window.showDirectoryPicker === 'function';
+  },
+
+  /** Chỉ cho phép nhánh thư mục cục bộ trên máy tính localhost (hoặc kho giả lập kiểm thử); ẩn hoàn toàn trên iPad & GitHub Pages */
+  isLocalAllowed: function () {
+    if (!this.isSupported()) return false;
+    if (typeof window !== 'undefined' && window.__mockRoot) return true;
+    const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+    const isTouch = /iPad|iPhone|iPod|Android/.test(ua) ||
+      (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (isTouch) return false;
+    const host = (typeof location !== 'undefined' && location.hostname) || '';
+    return host === 'localhost' || host === '127.0.0.1';
   },
 
   _idbPromise: null,
@@ -833,7 +855,7 @@ const DriveStorage = {
   /** Lấy danh sách các kho gốc đã lưu (cả kho cục bộ trên PC và kho Google Drive Cloud) */
   getSavedWorkspaces: async function () {
     let localList = [];
-    if (this.isSupported()) {
+    if (this.isLocalAllowed()) {
       localList = await this._idbGet(this.IDB_WS_LIST_KEY);
       if (!Array.isArray(localList)) {
         localList = [];
@@ -1057,6 +1079,11 @@ const DriveStorage = {
   },
 
   appendSyncLog: async function (eventType, targetId) {
+    return this.appendSyncLogBatch([{ event: eventType, id: targetId }]);
+  },
+
+  appendSyncLogBatch: async function (entries) {
+    if (!Array.isArray(entries) || entries.length === 0) return;
     try {
       const sysDir = await this.rootHandle.getDirectoryHandle('_system');
       const deviceId = AppUtils.getDeviceId();
@@ -1066,13 +1093,14 @@ const DriveStorage = {
         const fh = await sysDir.getFileHandle(logFileName);
         existing = await (await fh.getFile()).text();
       } catch {}
-      const line = JSON.stringify({
-        at: new Date().toISOString(),
+      const now = new Date().toISOString();
+      const lines = entries.map(item => JSON.stringify({
+        at: now,
         by: deviceId,
-        event: eventType,
-        id: targetId
-      });
-      await this.writeTextAtomic(sysDir, logFileName, existing + line + '\n', false);
+        event: item.event,
+        id: item.id
+      })).join('\n');
+      await this.writeTextAtomic(sysDir, logFileName, existing + lines + '\n', false);
     } catch (err) {
       console.warn('Không ghi được sync_log:', err);
     }
@@ -1125,32 +1153,94 @@ const DriveStorage = {
       metaEntries.push([name, handle]);
     }
 
-    const readMetaEntry = async ([name, handle]) => {
+    // v6.7.1: Delta Sync cho kho Google Drive lớn (800+ bài) trên iPad:
+    // Đối chiếu chữ ký id|modifiedTime từ danh sách thư mục với bản đệm sẵn có để chỉ tải các tệp mới hoặc vừa sửa.
+    const wsKey = this.activeWorkspaceKey || '';
+    const cachedByName = new Map();
+    if (this.isCloudMode() && wsKey) {
+      for (const [k, v] of this._memMetaCache.entries()) {
+        if (k.startsWith(wsKey + '::') && v && v.sig && v.meta) {
+          cachedByName.set(k.slice(wsKey.length + 2), v);
+        }
+      }
+      if (OfflineCache.isEnabled()) {
+        const snap = await OfflineCache.getSnapshot(wsKey);
+        if (snap && Array.isArray(snap.papers)) {
+          for (const p of snap.papers) {
+            const sig = p && p._runtime && p._runtime.cloudMetaSig;
+            if (p && p.id && sig) {
+              const fname = p.id + '.json';
+              if (!cachedByName.has(fname)) {
+                const cleanCopy = JSON.parse(JSON.stringify(p));
+                delete cleanCopy._runtime;
+                cachedByName.set(fname, { sig, meta: cleanCopy });
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const attachRuntime = (meta, sig) => {
+      if (!Array.isArray(meta.folders)) meta.folders = [];
+      const pdfName = (meta.pdf_file || '').replace(/^papers\//, '');
+      const noteName = (meta.note_file || '').replace(/^notes\//, '');
+      const pdfHit = pdfName ? pdfFiles.get(pdfName) : null;
+      meta._runtime = {
+        hasPdf: Boolean(pdfHit),
+        hasNote: noteName ? noteFiles.has(noteName) : false,
+        cloudPdfId: typeof pdfHit === 'string' ? pdfHit : '',
+        ...(sig ? { cloudMetaSig: sig } : {})
+      };
+      return meta;
+    };
+
+    const toFetch = [];
+    for (const [name, handle] of metaEntries) {
+      const sig = (this.isCloudMode() && handle.id && handle.modifiedTime)
+        ? `${handle.id}|${handle.modifiedTime}`
+        : '';
+      const hit = sig ? cachedByName.get(name) : null;
+      if (hit && hit.sig === sig && hit.meta) {
+        const cloned = JSON.parse(JSON.stringify(hit.meta));
+        papers.push(attachRuntime(cloned, sig));
+      } else {
+        toFetch.push([name, handle, sig]);
+      }
+    }
+
+    const readMetaEntry = async ([name, handle, sig]) => {
       try {
         const meta = JSON.parse(await (await handle.getFile()).text());
-        if (!Array.isArray(meta.folders)) meta.folders = [];
-        const pdfName = (meta.pdf_file || '').replace(/^papers\//, '');
-        const noteName = (meta.note_file || '').replace(/^notes\//, '');
-        const pdfHit = pdfName ? pdfFiles.get(pdfName) : null;
-        meta._runtime = {
-          hasPdf: Boolean(pdfHit),
-          hasNote: noteName ? noteFiles.has(noteName) : false,
-          cloudPdfId: typeof pdfHit === 'string' ? pdfHit : ''
-        };
-        papers.push(meta);
+        if (sig && wsKey) {
+          const cleanCopy = JSON.parse(JSON.stringify(meta));
+          delete cleanCopy._runtime;
+          this._memMetaCache.set(`${wsKey}::${name}`, { sig, meta: cleanCopy });
+        }
+        papers.push(attachRuntime(meta, sig));
       } catch (err) {
         console.error('Lỗi đọc file metadata:', name, err);
       }
     };
 
-    // Tải song song tối đa 6 file cùng lúc ở chế độ Cloud để nạp kho trên iPad nhanh
-    const poolSize = this.isCloudMode() ? 6 : 1;
+    // Tải song song tối đa 12 file mới/thay đổi ở chế độ Cloud (HTTP/2 multiplexing)
+    const poolSize = this.isCloudMode() ? 12 : 1;
     let loadedCount = 0;
-    if (typeof onProgress === 'function' && metaEntries.length > 0) onProgress(0, metaEntries.length);
-    for (let i = 0; i < metaEntries.length; i += poolSize) {
-      await Promise.all(metaEntries.slice(i, i + poolSize).map(readMetaEntry));
-      loadedCount = Math.min(metaEntries.length, i + poolSize);
-      if (typeof onProgress === 'function') onProgress(loadedCount, metaEntries.length);
+    if (typeof onProgress === 'function' && toFetch.length > 0) onProgress(0, toFetch.length);
+    for (let i = 0; i < toFetch.length; i += poolSize) {
+      await Promise.all(toFetch.slice(i, i + poolSize).map(readMetaEntry));
+      loadedCount = Math.min(toFetch.length, i + poolSize);
+      if (typeof onProgress === 'function') onProgress(loadedCount, toFetch.length);
+    }
+
+    // Dọn các mục đã xóa khỏi _memMetaCache của kho hiện hành
+    if (this.isCloudMode() && wsKey) {
+      const aliveNames = new Set(metaEntries.map(([n]) => n));
+      for (const k of Array.from(this._memMetaCache.keys())) {
+        if (k.startsWith(wsKey + '::') && !aliveNames.has(k.slice(wsKey.length + 2))) {
+          this._memMetaCache.delete(k);
+        }
+      }
     }
 
     // Không ghi _system/index_cache.json khi chỉ đọc để tránh 3 máy tranh ghi trên Google Drive
@@ -1174,6 +1264,7 @@ const DriveStorage = {
     } catch {}
 
     let pdfRelPath = '';
+    let cloudPdfId = '';
     if (payload.pdfFile) {
       const ext = AppUtils.getFileExt(payload.pdfFile.name) || 'pdf';
       const assetFileName = paperId + '.' + ext;
@@ -1182,6 +1273,7 @@ const DriveStorage = {
       await writable.write(payload.pdfFile);
       await writable.close();
       pdfRelPath = 'papers/' + assetFileName;
+      cloudPdfId = assetHandle.id || '';
     }
 
     const noteRelPath = 'notes/' + paperId + '.md';
@@ -1224,9 +1316,22 @@ const DriveStorage = {
 
     metaObj.sync.meta_hash = await this._computeMetaHash(metaObj);
     await this.writeTextAtomic(metaDir, paperId + '.json', JSON.stringify(metaObj, null, 2), true);
-    await this.appendSyncLog('CREATE', paperId);
+    if (!payload.skipSyncLog) await this.appendSyncLog('CREATE', paperId);
 
-    metaObj._runtime = { hasPdf: Boolean(pdfRelPath), hasNote: true };
+    let cloudMetaSig = '';
+    if (metaDir.isCloud && metaDir._cache && metaDir._cache.map) {
+      const m = metaDir._cache.map.get(paperId + '.json');
+      if (m && m.id && m.modifiedTime) cloudMetaSig = `${m.id}|${m.modifiedTime}`;
+    }
+    if (cloudMetaSig && this.activeWorkspaceKey) {
+      this._memMetaCache.set(`${this.activeWorkspaceKey}::${paperId}.json`, { sig: cloudMetaSig, meta: JSON.parse(JSON.stringify(metaObj)) });
+    }
+    metaObj._runtime = {
+      hasPdf: Boolean(pdfRelPath),
+      hasNote: true,
+      cloudPdfId,
+      ...(cloudMetaSig ? { cloudMetaSig } : {})
+    };
     return metaObj;
   },
 
@@ -1255,6 +1360,7 @@ const DriveStorage = {
     delete toSave._runtime;
     if (!Array.isArray(toSave.folders)) toSave.folders = [];
 
+    let nextCloudPdfId = (paperObj._runtime && paperObj._runtime.cloudPdfId) || '';
     if (newPdfFile) {
       const papersDir = await this.rootHandle.getDirectoryHandle('papers');
       const ext = AppUtils.getFileExt(newPdfFile.name) || 'pdf';
@@ -1264,6 +1370,7 @@ const DriveStorage = {
       const writable = await assetHandle.createWritable();
       await writable.write(newPdfFile);
       await writable.close();
+      nextCloudPdfId = assetHandle.id || '';
       if (oldFileName && oldFileName !== newFileName) {
         try { await papersDir.removeEntry(oldFileName); } catch {}
       }
@@ -1283,9 +1390,19 @@ const DriveStorage = {
     await this.writeTextAtomic(metaDir, filename, JSON.stringify(toSave, null, 2), true);
     await this.appendSyncLog('UPDATE_META', toSave.id);
 
+    let cloudMetaSig = '';
+    if (metaDir.isCloud && metaDir._cache && metaDir._cache.map) {
+      const m = metaDir._cache.map.get(filename);
+      if (m && m.id && m.modifiedTime) cloudMetaSig = `${m.id}|${m.modifiedTime}`;
+    }
+    if (cloudMetaSig && this.activeWorkspaceKey) {
+      this._memMetaCache.set(`${this.activeWorkspaceKey}::${filename}`, { sig: cloudMetaSig, meta: JSON.parse(JSON.stringify(toSave)) });
+    }
     toSave._runtime = {
       hasPdf: Boolean(toSave.pdf_file) || Boolean(paperObj._runtime && paperObj._runtime.hasPdf),
-      hasNote: Boolean(paperObj._runtime && paperObj._runtime.hasNote)
+      hasNote: Boolean(paperObj._runtime && paperObj._runtime.hasNote),
+      cloudPdfId: nextCloudPdfId,
+      ...(cloudMetaSig ? { cloudMetaSig } : {})
     };
     return toSave;
   },
@@ -1352,9 +1469,19 @@ const DriveStorage = {
     await this.writeTextAtomic(metaDir, metaFileName, JSON.stringify(toSave, null, 2), true);
     await this.appendSyncLog('UPDATE_NOTE', toSave.id);
 
+    let cloudMetaSig = '';
+    if (metaDir.isCloud && metaDir._cache && metaDir._cache.map) {
+      const m = metaDir._cache.map.get(metaFileName);
+      if (m && m.id && m.modifiedTime) cloudMetaSig = `${m.id}|${m.modifiedTime}`;
+    }
+    if (cloudMetaSig && this.activeWorkspaceKey) {
+      this._memMetaCache.set(`${this.activeWorkspaceKey}::${metaFileName}`, { sig: cloudMetaSig, meta: JSON.parse(JSON.stringify(toSave)) });
+    }
     toSave._runtime = {
       hasPdf: Boolean(paperObj._runtime && paperObj._runtime.hasPdf),
-      hasNote: true
+      hasNote: true,
+      cloudPdfId: (paperObj._runtime && paperObj._runtime.cloudPdfId) || '',
+      ...(cloudMetaSig ? { cloudMetaSig } : {})
     };
     return { savedPaper: toSave, newNoteHash };
   },

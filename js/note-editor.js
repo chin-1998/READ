@@ -39,6 +39,7 @@ const NoteEditor = {
   isDirty: false,
   isPreview: false,
   isSaving: false,
+  _userPlacedCursor: false,
   saveTimer: null,
   draftTimer: null,
   onPaperUpdated: null,
@@ -97,6 +98,7 @@ const NoteEditor = {
     this.isDirty = false;
     this.isPreview = false;
     this.isSaving = false;
+    this._userPlacedCursor = false;
     this.onPaperUpdated = onPaperUpdated;
     this.diskNoteHash = await AppUtils.sha256Short(initialText);
 
@@ -137,8 +139,14 @@ const NoteEditor = {
           <button type="button" class="nt-btn" data-md="table" title="Chèn bảng thông số">Bảng</button>
           <button type="button" id="btnNoteAddFigure" class="nt-btn" title="Chèn ảnh đồ thị vào figures/ (hoặc dán Ctrl+V trực tiếp)">Ảnh</button>
           <input type="file" id="inpNoteFigureFile" accept=".png,.jpg,.jpeg,.webp" class="hidden" />
+          <button type="button" id="btnNoteInsertLink" class="nt-btn" title="Tìm và chèn liên kết chéo [[mã_bài]] tới bài báo khác trong kho">+ Liên kết bài</button>
           <span class="nt-sep"></span>
           <span id="noteSymWrap" class="note-sym-wrap">${NoteEditor.symbolButtonsHtml()}</span>
+        </div>
+        <div id="noteLinkPicker" class="note-link-picker hidden">
+          <input type="search" id="inpNoteLinkSearch" placeholder="Gõ tên tác giả, năm hoặc từ khóa để chèn [[liên_kết_bài]]…" aria-label="Tìm bài báo để liên kết" autocomplete="off" />
+          <button type="button" id="btnNoteLinkClose" class="btn-icon" title="Đóng" aria-label="Đóng">${AppUtils.icon('x', 'ic-sm')}</button>
+          <div id="noteLinkResults" class="note-link-results"></div>
         </div>
 
         <textarea id="noteTextarea" class="note-textarea" spellcheck="false"></textarea>
@@ -158,7 +166,9 @@ const NoteEditor = {
       if (tb) tb.classList.add('hidden');
     }
 
+    ta.addEventListener('pointerdown', () => { this._userPlacedCursor = true; });
     ta.addEventListener('input', () => {
+      this._userPlacedCursor = true;
       this.isDirty = true;
       this.setStatus('Chưa lưu…', 'dirty');
       this.scheduleAutoSave();
@@ -207,6 +217,11 @@ const NoteEditor = {
           App.jumpToPaperPage(this.currentPaper.id, Number(pBtn.dataset.jumpPage));
           return;
         }
+        const linkBtn = e.target.closest('[data-open-paper]');
+        if (linkBtn && typeof App !== 'undefined' && App.navigateToLinkedPaper) {
+          App.navigateToLinkedPaper(linkBtn.dataset.openPaper);
+          return;
+        }
         const img = e.target.closest('img.note-fig-img');
         if (img && img.src && img.src.startsWith('blob:')) {
           window.open(img.src, '_blank');
@@ -238,7 +253,77 @@ const NoteEditor = {
       btn.addEventListener('click', () => this.insertMarkdownFormat(btn.dataset.md));
     });
     this.bindSymbolButtons();
+    this._bindLinkPicker();
     this.checkDraft(initialText);
+  },
+
+  _bindLinkPicker: function () {
+    const btnOpen = document.getElementById('btnNoteInsertLink');
+    const picker = document.getElementById('noteLinkPicker');
+    const inp = document.getElementById('inpNoteLinkSearch');
+    const btnClose = document.getElementById('btnNoteLinkClose');
+    const resBox = document.getElementById('noteLinkResults');
+    if (!btnOpen || !picker || !inp || !resBox) return;
+
+    const renderMatches = () => {
+      const q = inp.value.trim().toLowerCase();
+      const curId = this.currentPaper ? this.currentPaper.id : '';
+      const all = (typeof App !== 'undefined' && App.state && Array.isArray(App.state.papers)) ? App.state.papers : [];
+      const matches = all.filter(p => {
+        if (!p || p.id === curId) return false;
+        if (!q) return true;
+        const hay = `${p.id} ${p.title || ''} ${(p.authors || []).join(' ')} ${p.year || ''} ${(p.tags || []).join(' ')}`.toLowerCase();
+        return hay.includes(q);
+      }).slice(0, 8);
+
+      if (matches.length === 0) {
+        resBox.innerHTML = '<div class="muted-note" style="padding:6px 8px;">Không có bài phù hợp.</div>';
+        return;
+      }
+      const esc = AppUtils.escapeHtml.bind(AppUtils);
+      resBox.innerHTML = matches.map(p => {
+        const a0 = (p.authors && p.authors[0]) ? p.authors[0].split(/\s+/).pop() : p.id;
+        return `<button type="button" class="note-link-opt" data-pick-id="${esc(p.id)}">
+          <strong>${esc(a0)} (${p.year || '—'})</strong> — <span>${esc(p.title)}</span>
+        </button>`;
+      }).join('');
+    };
+
+    btnOpen.addEventListener('click', () => {
+      if (this.readOnly) return;
+      const opening = picker.classList.contains('hidden');
+      picker.classList.toggle('hidden', !opening);
+      if (opening) {
+        inp.value = '';
+        renderMatches();
+        setTimeout(() => inp.focus(), 20);
+      }
+    });
+    btnClose.addEventListener('click', () => picker.classList.add('hidden'));
+    inp.addEventListener('input', renderMatches);
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        picker.classList.add('hidden');
+        const ta = document.getElementById('noteTextarea');
+        if (ta) ta.focus();
+      } else if (e.key === 'Enter') {
+        const first = resBox.querySelector('[data-pick-id]');
+        if (first) { e.preventDefault(); first.click(); }
+      }
+    });
+    resBox.addEventListener('click', (e) => {
+      const opt = e.target.closest('[data-pick-id]');
+      if (!opt) return;
+      const pid = opt.dataset.pickId;
+      picker.classList.add('hidden');
+      this.insertAtCursor(`[[${pid}]]`);
+      if (typeof App !== 'undefined' && App.refreshPeekLinks) {
+        const ta = document.getElementById('noteTextarea');
+        App.refreshPeekLinks(this.currentPaper, ta ? ta.value : '');
+      }
+    });
   },
 
   setStatus: function (text, cls) {
@@ -305,6 +390,9 @@ const NoteEditor = {
       if (typeof this.onPaperUpdated === 'function') {
         this.onPaperUpdated(savedPaper);
       }
+      if (typeof App !== 'undefined' && App.refreshPeekLinks) {
+        App.refreshPeekLinks(savedPaper, textToSave);
+      }
       if (this.isDirty) this.scheduleAutoSave();
       return true;
     } catch (err) {
@@ -351,10 +439,13 @@ const NoteEditor = {
     this.setStatus('Đang tải ảnh…', 'saving');
     try {
       const relPath = await DriveStorage.saveFigureImage(this.currentPaper.id, file);
-      const caption = (file.name && file.name !== 'image.png')
+      const baseCaption = (file.name && file.name !== 'image.png')
         ? file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ')
         : 'Hình minh họa';
-      this.insertAtCursor(`\n![${caption}](${relPath})\n`);
+      const curPg = (typeof PdfJsReader !== 'undefined' && PdfJsReader.isActive() && PdfJsReader._curPage > 1)
+        ? ` — [p.${PdfJsReader._curPage}]`
+        : '';
+      this.insertAtCursor(`\n![${baseCaption}${curPg}](${relPath})\n`);
       this.setStatus('Đã lưu ảnh vào figures/', '');
       if (typeof App !== 'undefined') App.showToast('Đã lưu ảnh vào ' + relPath, 'success');
     } catch (err) {
@@ -403,6 +494,7 @@ const NoteEditor = {
     this.diskNoteHash = null;
     this.isDirty = false;
     this.isPreview = false;
+    this._userPlacedCursor = false;
   },
 
   togglePreview: function () {
@@ -437,8 +529,49 @@ const NoteEditor = {
     const end = ta.selectionEnd;
     ta.value = ta.value.slice(0, start) + snippet + ta.value.slice(end);
     ta.selectionStart = ta.selectionEnd = start + snippet.length;
+    this._userPlacedCursor = true;
     ta.focus();
     ta.dispatchEvent(new Event('input'));
+  },
+
+  /** v6.7.1: Chèn nhanh đoạn bôi đen từ PDF vào Ghi chú kèm nút nhảy trang [p.N] (không bật bàn phím ảo trên iPad khi đang đọc) */
+  appendQuoteFromPdf: async function (rawQuote, pageNum) {
+    if (this.readOnly || !this.currentPaper) return false;
+    const ta = document.getElementById('noteTextarea');
+    if (!ta) return false;
+    const clean = String(rawQuote || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return false;
+    const pTag = pageNum && Number(pageNum) >= 1 ? ` [p.${Math.floor(Number(pageNum))}]` : '';
+    const line = `> "${clean}"${pTag}`;
+
+    if (this._userPlacedCursor && !this.isPreview && ta.selectionStart > 0) {
+      const start = ta.selectionStart;
+      const end = ta.selectionEnd;
+      const before = ta.value.slice(0, start);
+      const after = ta.value.slice(end);
+      const padBefore = before.endsWith('\n\n') ? '' : (before.endsWith('\n') ? '\n' : '\n\n');
+      const padAfter = after.startsWith('\n') ? '' : '\n';
+      const chunk = padBefore + line + padAfter;
+      ta.value = before + chunk + after;
+      ta.selectionStart = ta.selectionEnd = start + chunk.length;
+    } else {
+      const base = ta.value.trimEnd();
+      ta.value = (base ? base + '\n\n' : '') + line + '\n';
+      ta.scrollTop = ta.scrollHeight;
+    }
+
+    this.isDirty = true;
+    this.setStatus('Đang lưu trích dẫn…', 'saving');
+    this.scheduleDraftSave();
+    if (this.isPreview) {
+      const prev = document.getElementById('notePreview');
+      if (prev) {
+        prev.innerHTML = AppUtils.renderMarkdownSafe(ta.value);
+        this._hydratePreviewFigures(prev);
+        prev.scrollTop = prev.scrollHeight;
+      }
+    }
+    return await this.saveNow(false);
   },
 
   insertMarkdownFormat: function (type) {

@@ -64,11 +64,9 @@ const App = {
     GDriveCloud.restoreSession();
     this.initPwa();
 
-    if (!DriveStorage.isSupported()) {
-      document.getElementById('browserWarning').classList.remove('hidden');
-      document.getElementById('btnPickFolder').classList.add('hidden');
-      document.getElementById('btnAddNewWorkspace').classList.add('hidden');
-    }
+    const localOk = DriveStorage.isLocalAllowed();
+    document.getElementById('btnPickFolder').classList.toggle('hidden', !localOk);
+    document.getElementById('btnAddNewWorkspace').classList.toggle('hidden', !localOk);
     await this.refreshSavedWorkspacesUI();
     this.bindEvents();
     this.bindReaderEvents();
@@ -199,11 +197,26 @@ const App = {
       if (!chk.checked) {
         try { await OfflineCache.clearAll(false); } catch {}
         await this.refreshSavedWorkspacesUI();
-        this.showToast('Đã tắt bản đệm xem offline và xóa bản đệm cũ trên máy này.', '');
+        this.showToast('Đã tắt bản đệm xem offline và xóa bản đệm cũ trên thiết bị này.', '');
       } else {
         this.showToast('Đã bật bản đệm: lần đồng bộ tới sẽ lưu danh mục để xem khi mất mạng.', 'success');
       }
     });
+    const chkLookup = document.getElementById('chkAutoExternalLookup');
+    if (chkLookup) {
+      chkLookup.checked = AppUtils.isAutoExternalLookupEnabled();
+      chkLookup.addEventListener('change', () => {
+        AppUtils.setAutoExternalLookupEnabled(chkLookup.checked);
+        const batchChk = document.getElementById('batchChkOnlineLookup');
+        if (batchChk) batchChk.checked = chkLookup.checked;
+        this.showToast(
+          chkLookup.checked
+            ? 'Đã bật tự động tra Crossref / Open Library khi quét tệp hoặc dán DOI.'
+            : 'Chế độ riêng tư: chỉ quét tệp cục bộ trên thiết bị, không tự gửi DOI/ISBN ra ngoài.',
+          ''
+        );
+      });
+    }
     document.getElementById('btnClearOfflineCache').addEventListener('click', async () => {
       const drafts = await OfflineCache.countDrafts();
       if (drafts && !confirm(`Có ${drafts} bản nháp ghi chú CHƯA lưu lên kho. Xóa luôn cả bản nháp?`)) return;
@@ -464,12 +477,18 @@ const App = {
       const idx = this.state.papers.findIndex(p => p.id === paperId);
       if (idx === -1) throw new Error('Không tìm thấy bài báo.');
       const cur = this.state.papers[idx];
-      const draft = { ...cur, params: { ...(cur.params || {}) }, folders: [...(cur.folders || [])] };
+      const draft = {
+        ...cur,
+        params: { ...(cur.params || {}) },
+        folders: [...(cur.folders || [])],
+        highlights: Array.isArray(cur.highlights) ? JSON.parse(JSON.stringify(cur.highlights)) : []
+      };
       mutate(draft);
       const saved = await DriveStorage.savePaperMeta(draft, null, false);
       const j = this.state.papers.findIndex(p => p.id === paperId);
       if (j !== -1) this.state.papers[j] = saved;
       if (NoteEditor.currentPaper && NoteEditor.currentPaper.id === paperId) NoteEditor.currentPaper = saved;
+      this.scheduleSnapshotRefresh();
       const revEl = document.getElementById('peekRevLabel');
       if (revEl && this.state.selectedPaperId === paperId && saved.sync) {
         revEl.textContent = `Rev ${saved.sync.revision}, lưu trên ${saved.sync.updated_by}`;
@@ -479,6 +498,21 @@ const App = {
     const job = this._metaQueue.then(run, run);
     this._metaQueue = job.catch(() => {});
     return job;
+  },
+
+  _snapTimer: null,
+  scheduleSnapshotRefresh: function () {
+    clearTimeout(this._snapTimer);
+    this._snapTimer = setTimeout(() => {
+      if (DriveStorage.activeWorkspaceKey && !this.state.offlineReadOnly && OfflineCache.isEnabled()) {
+        OfflineCache.saveSnapshot(DriveStorage.activeWorkspaceKey, {
+          name: this.state.activeWorkspaceName,
+          kind: DriveStorage.mode,
+          config: this.state.config,
+          papers: this.state.papers
+        });
+      }
+    }, 800);
   },
 
   /** Ghi một ô thông số; chuỗi rỗng = xóa ô. Trả về false nếu không có gì thay đổi. */
@@ -514,7 +548,10 @@ const App = {
       this.applyPeekTab();
     }));
     const paper = this.state.papers.find(p => p.id === paperId);
-    if (paper) this.renderPeekParams(paper);
+    if (paper) {
+      this.renderPeekParams(paper);
+      if (this.renderPeekHighlights) this.renderPeekHighlights(paper);
+    }
     this.applyPeekTab();
   },
 
@@ -526,8 +563,10 @@ const App = {
       b.setAttribute('aria-selected', String(on));
     });
     const noteMount = document.getElementById('peekNoteMount');
+    const hlMount = document.getElementById('peekHighlightsMount');
     const paramMount = document.getElementById('peekParamsMount');
     if (noteMount) noteMount.style.display = tab === 'note' ? 'flex' : 'none';
+    if (hlMount) hlMount.classList.toggle('hidden', tab !== 'highlights');
     if (paramMount) paramMount.classList.toggle('hidden', tab !== 'params');
   },
 
@@ -1238,12 +1277,15 @@ const App = {
     document.getElementById('rowChapterFields').classList.toggle('hidden', dt !== 'chapter');
     document.getElementById('rowBookPubFields').classList.toggle('hidden', dt !== 'chapter' && dt !== 'book');
     document.getElementById('grpEdition').classList.toggle('hidden', dt !== 'book');
+    const rowThesis = document.getElementById('rowThesisFields');
+    if (rowThesis) rowThesis.classList.toggle('hidden', dt !== 'thesis');
     document.getElementById('rowPosterFields').classList.toggle('hidden', dt !== 'poster');
     document.getElementById('grpDoi').classList.toggle('hidden', dt === 'poster');
     document.getElementById('grpIsbn').classList.toggle('hidden', dt !== 'chapter' && dt !== 'book');
 
     const titleLabels = {
       article: 'Tiêu đề bài báo',
+      thesis: 'Tiêu đề chuyên khảo học vị',
       chapter: 'Tiêu đề chương sách',
       book: 'Tên cuốn sách',
       poster: 'Tiêu đề poster'
@@ -1278,14 +1320,26 @@ const App = {
       if (localMeta.authors.length > 0) setIfNeeded('inpAuthors', localMeta.authors.join(', '));
       if (localMeta.year) document.getElementById('inpYear').value = localMeta.year;
       setIfNeeded('inpJournal', localMeta.journal);
+      if (localMeta.doc_type === 'thesis') {
+        if (localMeta.edition) setIfNeeded('inpThesisDegree', localMeta.edition);
+        if (localMeta.publisher) setIfNeeded('inpThesisSchool', localMeta.publisher);
+      }
       if (localMeta.isbn) setIfNeeded('inpIsbn', localMeta.isbn);
+
+      const autoOnline = AppUtils.isAutoExternalLookupEnabled();
 
       if (localMeta.doi) {
         document.getElementById('inpDoi').value = localMeta.doi;
+        if (!autoOnline) {
+          this.setScanStatus(`Đã đọc cục bộ DOI "${localMeta.doi}" (${localMeta.source}). Bấm "Tra DOI" nếu muốn lấy thêm thông tin từ Crossref.`, 'ok');
+          return;
+        }
         this.setScanStatus(`Tìm thấy DOI "${localMeta.doi}" (${localMeta.source}) — đang tra Crossref…`, '');
         try {
           const cr = await AppUtils.fetchMetadataByDoi(localMeta.doi);
-          if (cr.doc_type && cr.doc_type !== 'article') this.syncModalDocTypeFields(cr.doc_type);
+          if (cr.doc_type && !localMeta.hasExplicitThesis && localMeta.doc_type !== 'poster') {
+            this.syncModalDocTypeFields(cr.doc_type);
+          }
           if (cr.title) {
             document.getElementById('inpTitle').value = localMeta.isSupportingInfo ? `[SI] ${cr.title}` : cr.title;
           }
@@ -1293,7 +1347,12 @@ const App = {
           if (cr.year) document.getElementById('inpYear').value = cr.year;
           if (cr.journal) document.getElementById('inpJournal').value = cr.journal;
           if (cr.book_title) document.getElementById('inpBookTitle').value = cr.book_title;
-          if (cr.publisher) document.getElementById('inpPublisher').value = cr.publisher;
+          if (cr.publisher) {
+            document.getElementById('inpPublisher').value = cr.publisher;
+            if (cr.doc_type === 'thesis' || localMeta.hasExplicitThesis) {
+              document.getElementById('inpThesisSchool').value = cr.publisher;
+            }
+          }
           if (cr.pages) document.getElementById('inpPages').value = cr.pages;
           if (cr.isbn) document.getElementById('inpIsbn').value = cr.isbn;
           this.setScanStatus(`Đã tự động lấy đủ Metadata từ Crossref (nguồn DOI: ${localMeta.source}).`, 'ok');
@@ -1305,6 +1364,10 @@ const App = {
       }
 
       if (localMeta.isbn) {
+        if (!autoOnline) {
+          this.setScanStatus(`Đã đọc cục bộ ISBN "${localMeta.isbn}" (${localMeta.source}). Bấm "Tra ISBN" nếu muốn lấy thông tin sách online.`, 'ok');
+          return;
+        }
         this.setScanStatus(`Tìm thấy ISBN "${localMeta.isbn}" (${localMeta.source}) — đang tra Open Library…`, '');
         try {
           const bk = await AppUtils.fetchMetadataByIsbn(localMeta.isbn);
@@ -1359,6 +1422,8 @@ const App = {
       document.getElementById('inpPages').value = paperToEdit.pages || '';
       document.getElementById('inpPublisher').value = paperToEdit.publisher || '';
       document.getElementById('inpEdition').value = paperToEdit.edition || '';
+      document.getElementById('inpThesisSchool').value = dt === 'thesis' ? (paperToEdit.publisher || paperToEdit.journal || '') : '';
+      document.getElementById('inpThesisDegree').value = dt === 'thesis' ? (paperToEdit.edition || '') : '';
       document.getElementById('inpVenue').value = paperToEdit.venue || '';
       document.getElementById('inpLocation').value = paperToEdit.location || '';
       document.getElementById('inpDoi').value = paperToEdit.doi || '';
@@ -1479,7 +1544,11 @@ const App = {
     document.getElementById('btnFetchDoi').addEventListener('click', () => this.handleFetchDoi());
     inpDoi.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); this.handleFetchDoi(); } });
     inpDoi.addEventListener('paste', () => {
-      setTimeout(() => { if (AppUtils.normalizeDoi(inpDoi.value)) this.handleFetchDoi(); }, 50);
+      setTimeout(() => {
+        if (AppUtils.isAutoExternalLookupEnabled() && AppUtils.normalizeDoi(inpDoi.value)) {
+          this.handleFetchDoi();
+        }
+      }, 50);
     });
 
     const inpIsbn = document.getElementById('inpIsbn');
@@ -1498,6 +1567,7 @@ const App = {
         const tags = document.getElementById('inpTags').value.split(',').map(s => s.trim()).filter(Boolean);
         const folders = [...document.querySelectorAll('.modal-folder-cb:checked')].map(el => el.value);
 
+        const isThesis = docType === 'thesis';
         const formPayload = {
           doc_type: docType,
           title: document.getElementById('inpTitle').value.trim(),
@@ -1505,9 +1575,13 @@ const App = {
           year: Number(document.getElementById('inpYear').value),
           journal: document.getElementById('inpJournal').value.trim(),
           book_title: document.getElementById('inpBookTitle').value.trim(),
-          publisher: document.getElementById('inpPublisher').value.trim(),
+          publisher: isThesis
+            ? document.getElementById('inpThesisSchool').value.trim()
+            : document.getElementById('inpPublisher').value.trim(),
           pages: document.getElementById('inpPages').value.trim(),
-          edition: document.getElementById('inpEdition').value.trim(),
+          edition: isThesis
+            ? document.getElementById('inpThesisDegree').value.trim()
+            : document.getElementById('inpEdition').value.trim(),
           venue: document.getElementById('inpVenue').value.trim(),
           location: document.getElementById('inpLocation').value.trim(),
           doi: AppUtils.normalizeDoi(inpDoi.value.trim()) || inpDoi.value.trim(),
@@ -1523,6 +1597,7 @@ const App = {
           if (idx === -1) throw new Error('Không tìm thấy tài liệu cần cập nhật.');
           const saved = await DriveStorage.savePaperMeta({ ...this.state.papers[idx], ...formPayload }, this.state.selectedPdfFile);
           this.state.papers[idx] = saved;
+          this.scheduleSnapshotRefresh();
           this.renderAll();
           if (this.state.selectedPaperId === saved.id) await this.openQuickPeek(saved.id);
           closeModal();
@@ -1530,6 +1605,7 @@ const App = {
         } else {
           const created = await DriveStorage.addNewPaper({ ...formPayload, pdfFile: this.state.selectedPdfFile });
           this.state.papers.unshift(created);
+          this.scheduleSnapshotRefresh();
           this.renderAll();
           closeModal();
           this.showToast(`Đã lưu "${created.id}" vào Google Drive.`, 'success');
@@ -1556,13 +1632,16 @@ const App = {
     try {
       const info = await AppUtils.fetchMetadataByDoi(inpDoi.value.trim());
       inpDoi.value = info.doi;
-      if (info.doc_type && info.doc_type !== 'article') this.syncModalDocTypeFields(info.doc_type);
+      if (info.doc_type) this.syncModalDocTypeFields(info.doc_type);
       if (info.title) document.getElementById('inpTitle').value = info.title;
       if (info.authors.length > 0) document.getElementById('inpAuthors').value = info.authors.join(', ');
       if (info.year) document.getElementById('inpYear').value = info.year;
       if (info.journal) document.getElementById('inpJournal').value = info.journal;
       if (info.book_title) document.getElementById('inpBookTitle').value = info.book_title;
-      if (info.publisher) document.getElementById('inpPublisher').value = info.publisher;
+      if (info.publisher) {
+        document.getElementById('inpPublisher').value = info.publisher;
+        if (info.doc_type === 'thesis') document.getElementById('inpThesisSchool').value = info.publisher;
+      }
       if (info.pages) document.getElementById('inpPages').value = info.pages;
       if (info.isbn) document.getElementById('inpIsbn').value = info.isbn;
       this.setScanStatus('Đã điền Metadata từ Crossref theo mã DOI.', 'ok');
@@ -1645,6 +1724,7 @@ const App = {
         await DriveStorage.deletePaper(paper, moveToTrash);
         this.state.papers = this.state.papers.filter(p => p.id !== pid);
         this.state.checkedIds.delete(pid);
+        this.scheduleSnapshotRefresh();
         await DriveStorage._rebuildIndexCache(this.state.papers);
         this.renderAll();
         close();
@@ -1702,14 +1782,19 @@ const App = {
         }
       }
       if (f.search) {
-        const dtLabel = AppUtils.DOC_TYPES[AppUtils.getDocType(p)].label;
-        const folderNames = (p.folders || []).map(id => foldersMap.get(id) || '').join(' ');
-        const paramText = Object.values(p.params || {}).map(e => (e && e.display) || '').join(' ');
-        const hay = [
-          p.id, dtLabel, p.title, p.journal, p.book_title, p.publisher, p.venue, p.location,
-          p.doi, p.isbn, folderNames, paramText, (p.authors || []).join(' '), (p.tags || []).join(' ')
-        ].join(' ').toLowerCase();
-        if (!hay.includes(f.search)) return false;
+        const revKey = `${p.sync ? p.sync.revision : 0}|${this.state.config.revision || 0}`;
+        if (!p._runtime) p._runtime = {};
+        if (p._runtime._hayRev !== revKey || typeof p._runtime._searchHay !== 'string') {
+          const dtLabel = AppUtils.DOC_TYPES[AppUtils.getDocType(p)].label;
+          const folderNames = (p.folders || []).map(id => foldersMap.get(id) || '').join(' ');
+          const paramText = Object.values(p.params || {}).map(e => (e && e.display) || '').join(' ');
+          p._runtime._searchHay = [
+            p.id, dtLabel, p.title, p.journal, p.book_title, p.publisher, p.venue, p.location,
+            p.doi, p.isbn, folderNames, paramText, (p.authors || []).join(' '), (p.tags || []).join(' ')
+          ].join(' ').toLowerCase();
+          p._runtime._hayRev = revKey;
+        }
+        if (!p._runtime._searchHay.includes(f.search)) return false;
       }
       return true;
     });
@@ -1851,7 +1936,11 @@ const App = {
     if (!paper) return;
 
     this.state.selectedPaperId = paperId;
-    this.renderAll();
+    if (this.state.view === 'matrix') {
+      this.renderMatrix(this.getFilteredPapers());
+    } else {
+      LibraryUI.updateSelectedRow(paperId);
+    }
 
     let text = '';
     if (this.state.offlineReadOnly) {
@@ -1882,13 +1971,56 @@ const App = {
       onNoteSaved: (savedPaper) => {
         const idx = this.state.papers.findIndex(p => p.id === savedPaper.id);
         if (idx !== -1) this.state.papers[idx] = savedPaper;
+        this.scheduleSnapshotRefresh();
       }
     });
     this.setupPeekTabs(paper.id);
+    this.refreshPeekLinks(paper, text);
     if (this.state.offlineReadOnly) {
       document.querySelectorAll('#peekContent [data-set-status], #peekContent [data-toggle-folder], #peekEditMeta, #peekDeletePaper, #peekParamsMount input').forEach(el => {
         el.disabled = true;
       });
+    }
+  },
+
+  refreshPeekLinks: function (paper, noteText) {
+    const box = document.getElementById('peekLinksMount');
+    if (!box || !paper) return;
+    const outIds = AppUtils.extractNoteWikiLinks(noteText || '');
+    if (outIds.length === 0) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+    const esc = AppUtils.escapeHtml.bind(AppUtils);
+    box.classList.remove('hidden');
+    box.innerHTML = `
+      <div class="peek-section-label">Liên kết bài báo trong ghi chú</div>
+      <div class="peek-links-row">
+        ${outIds.map(id => {
+          const found = this.state.papers.find(x => x.id === id);
+          const lbl = found
+            ? `${(found.authors && found.authors[0] ? found.authors[0].split(/\s+/).pop() : id)} (${found.year || '—'})`
+            : id;
+          return `<button type="button" class="peek-link-chip out" data-open-paper="${esc(id)}" title="${esc(found ? found.title : id)}">↗ ${esc(lbl)}</button>`;
+        }).join('')}
+      </div>
+    `;
+    box.querySelectorAll('[data-open-paper]').forEach(btn => {
+      btn.addEventListener('click', () => this.navigateToLinkedPaper(btn.dataset.openPaper));
+    });
+  },
+
+  navigateToLinkedPaper: async function (targetId) {
+    const found = this.state.papers.find(x => x.id === targetId);
+    if (!found) {
+      this.showToast(`Không tìm thấy bài "${targetId}" trong kho hiện tại.`, 'error');
+      return;
+    }
+    if (this.state.readerOpen && found._runtime && found._runtime.hasPdf && !this.state.offlineReadOnly) {
+      await this.openPaperPdf(found.id);
+    } else {
+      await this.openQuickPeek(found.id);
     }
   },
 
@@ -1980,6 +2112,7 @@ const App = {
 
   openReaderFindBar: function () {
     if (!PdfJsReader.isActive()) return;
+    if (this.hidePdfSelectionPopup) this.hidePdfSelectionPopup();
     const bar = document.getElementById('readerFindBar');
     bar.classList.remove('hidden');
     const inp = document.getElementById('inpReaderFind');

@@ -10,12 +10,13 @@ const AppUtils = {
     cited:     { label: 'Đã trích dẫn', color: 'var(--st-cited)' }
   },
   FOLDER_COLORS: ['#2563eb', '#16a34a', '#9b1c1c', '#d97706', '#7c3aed', '#0891b2', '#db2777', '#475569'],
-  DOC_TYPE_ORDER: ['article', 'chapter', 'book', 'poster'],
+  DOC_TYPE_ORDER: ['article', 'thesis', 'chapter', 'book', 'poster'],
   DOC_TYPES: {
-    article: { label: 'Bài báo',     short: 'Bài báo',     color: 'var(--dt-article)', icon: 'file' },
-    chapter: { label: 'Chương sách', short: 'Chương sách', color: 'var(--dt-chapter)', icon: 'book-open' },
-    book:    { label: 'Sách',        short: 'Sách',        color: 'var(--dt-book)',    icon: 'book' },
-    poster:  { label: 'Poster',      short: 'Poster',      color: 'var(--dt-poster)',  icon: 'image' }
+    article: { label: 'Bài báo',            short: 'Bài báo',     color: 'var(--dt-article)', icon: 'file' },
+    thesis:  { label: 'Chuyên khảo học vị', short: 'Học vị',      color: 'var(--dt-thesis)',  icon: 'grad' },
+    chapter: { label: 'Chương sách',        short: 'Chương sách', color: 'var(--dt-chapter)', icon: 'book-open' },
+    book:    { label: 'Sách',               short: 'Sách',        color: 'var(--dt-book)',    icon: 'book' },
+    poster:  { label: 'Poster',             short: 'Poster',      color: 'var(--dt-poster)',  icon: 'image' }
   },
   ALLOWED_EXTS: ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'pptx', 'epub'],
 
@@ -49,6 +50,13 @@ const AppUtils = {
 
   getSubtitleVenue: function (meta) {
     const dt = this.getDocType(meta);
+    if (dt === 'thesis') {
+      const parts = [];
+      if (meta.edition) parts.push(meta.edition);
+      if (meta.publisher) parts.push(meta.publisher);
+      else if (meta.journal) parts.push(meta.journal);
+      return parts.join(' — ');
+    }
     if (dt === 'chapter') {
       const parts = [];
       if (meta.book_title) parts.push('In: ' + meta.book_title);
@@ -79,12 +87,25 @@ const AppUtils = {
     return `<svg class="ic${extraClass ? ' ' + extraClass : ''}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
   },
 
+  AUTO_LOOKUP_KEY: 'rh_auto_external_lookup',
+
+  isAutoExternalLookupEnabled: function () {
+    try { return localStorage.getItem(this.AUTO_LOOKUP_KEY) === 'on'; } catch { return false; }
+  },
+
+  setAutoExternalLookupEnabled: function (on) {
+    try { localStorage.setItem(this.AUTO_LOOKUP_KEY, on ? 'on' : 'off'); } catch {}
+  },
+
   getDeviceId: function () {
-    let id = localStorage.getItem('rh_device_id');
+    let id = '';
+    try { id = localStorage.getItem('rh_device_id') || ''; } catch {}
     if (!id) {
       const rand = Math.random().toString(36).substring(2, 6).toUpperCase();
-      id = 'PC_' + rand;
-      localStorage.setItem('rh_device_id', id);
+      const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+      const isTouch = /iPad|iPhone|iPod|Android/.test(ua) || (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      id = (isTouch ? 'iPad_' : 'PC_') + rand;
+      try { localStorage.setItem('rh_device_id', id); } catch {}
     }
     return id;
   },
@@ -153,6 +174,28 @@ const AppUtils = {
   createDefaultNoteMarkdown: function (meta) {
     const dt = this.getDocType(meta);
     const authorsStr = (meta.authors || []).join(', ') || 'Chưa rõ tác giả';
+    if (dt === 'thesis') {
+      return [
+        `# ${meta.title}`,
+        ``,
+        `- **Loại:** ${meta.edition || 'Chuyên khảo học vị'}`,
+        `- **Tác giả:** ${authorsStr}`,
+        `- **Cơ sở đào tạo:** ${meta.publisher || meta.journal || '—'} (${meta.year || '—'})`,
+        `- **DOI / Liên kết:** ${meta.doi || '—'}`,
+        ``,
+        `## 1. Mục tiêu & Các chương trọng tâm cần đọc`,
+        `- `,
+        ``,
+        `## 2. Hệ thống thiết bị & Quy trình thực nghiệm chi tiết`,
+        `- `,
+        ``,
+        `## 3. Kết quả chính & Bảng thông số tham chiếu`,
+        `- `,
+        ``,
+        `## 4. Điểm mạnh, Hạn chế & Kinh nghiệm rút ra`,
+        `- `
+      ].join('\n');
+    }
     if (dt === 'chapter') {
       return [
         `# ${meta.title}`,
@@ -283,7 +326,10 @@ const AppUtils = {
 
   formatBibTeX: function (meta) {
     const dt = this.getDocType(meta);
-    const entryType = dt === 'chapter' ? 'incollection' : (dt === 'book' ? 'book' : (dt === 'poster' ? 'misc' : 'article'));
+    const isMasters = dt === 'thesis' && /master|thạc\s*sĩ|m\.?s\.?|m\.?eng|修士/i.test(String(meta.edition || meta.title || ''));
+    const entryType = dt === 'thesis'
+      ? (isMasters ? 'mastersthesis' : 'phdthesis')
+      : (dt === 'chapter' ? 'incollection' : (dt === 'book' ? 'book' : (dt === 'poster' ? 'misc' : 'article')));
     const key = this._bibKey(meta);
     const fields = [];
     const add = (k, v, rawBrace) => {
@@ -300,6 +346,9 @@ const AppUtils = {
 
     if (dt === 'article') {
       add('journal', meta.journal);
+    } else if (dt === 'thesis') {
+      add('school', meta.publisher || meta.journal);
+      if (meta.edition) add('type', meta.edition);
     } else if (dt === 'chapter') {
       add('booktitle', meta.book_title || meta.journal);
       add('publisher', meta.publisher);
@@ -321,7 +370,7 @@ const AppUtils = {
 
   formatRIS: function (meta) {
     const dt = this.getDocType(meta);
-    const ty = dt === 'chapter' ? 'CHAP' : (dt === 'book' ? 'BOOK' : (dt === 'poster' ? 'CONF' : 'JOUR'));
+    const ty = dt === 'thesis' ? 'THES' : (dt === 'chapter' ? 'CHAP' : (dt === 'book' ? 'BOOK' : (dt === 'poster' ? 'CONF' : 'JOUR')));
     const lines = [`TY  - ${ty}`];
     const add = (tag, val) => {
       const s = String(val || '').replace(/[\r\n]+/g, ' ').trim();
@@ -333,6 +382,9 @@ const AppUtils = {
     if (meta.year) add('PY', String(meta.year));
     if (dt === 'article') {
       add('JO', meta.journal);
+    } else if (dt === 'thesis') {
+      add('PB', meta.publisher || meta.journal);
+      add('M3', meta.edition || 'Dissertation/Thesis');
     } else if (dt === 'chapter') {
       add('T2', meta.book_title || meta.journal);
       add('PB', meta.publisher);
@@ -370,6 +422,12 @@ const AppUtils = {
     const doi = meta.doi ? ` DOI: ${meta.doi}` : '';
     const isbn = meta.isbn ? ` ISBN: ${meta.isbn}.` : '';
 
+    if (dt === 'thesis') {
+      const degPart = meta.edition || 'Dissertation/Thesis';
+      const schoolPart = meta.publisher || meta.journal || '';
+      const tail = schoolPart ? ` [${degPart}, ${schoolPart}].` : ` [${degPart}].`;
+      return `${authors} ${year}. “${meta.title}”${tail}${doi}`.trim();
+    }
     if (dt === 'chapter') {
       const bookPart = meta.book_title ? ` In: ${meta.book_title}` : '';
       const pagesPart = meta.pages ? `, ${meta.pages}` : '';
@@ -449,7 +507,12 @@ const AppUtils = {
     const timer = setTimeout(() => controller.abort(), 10000);
     try {
       const url = 'https://api.crossref.org/works/' + encodeURIComponent(doi);
-      const res = await fetch(url, { headers: { 'Accept': 'application/json' }, signal: controller.signal });
+      const res = await fetch(url, {
+        headers: { 'Accept': 'application/json' },
+        referrerPolicy: 'no-referrer',
+        credentials: 'omit',
+        signal: controller.signal
+      });
       if (res.status === 404) throw new Error('Không tìm thấy bài báo nào khớp mã DOI này trên Crossref.');
       if (!res.ok) throw new Error('Crossref phản hồi lỗi (HTTP ' + res.status + ').');
 
@@ -468,7 +531,9 @@ const AppUtils = {
       const journal = shortContainer || fullContainer;
       const crType = String(msg.type || '').toLowerCase();
       let doc_type = 'article';
-      if (crType === 'book-chapter' || crType === 'reference-entry' || crType === 'book-section' || crType === 'book-part') {
+      if (crType === 'dissertation' || crType === 'thesis') {
+        doc_type = 'thesis';
+      } else if (crType === 'book-chapter' || crType === 'reference-entry' || crType === 'book-section' || crType === 'book-part') {
         doc_type = 'chapter';
       } else if (crType === 'book' || crType === 'monograph' || crType === 'edited-book' || crType === 'reference-book') {
         doc_type = 'book';
@@ -506,10 +571,10 @@ const AppUtils = {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
     try {
-      // Tầng 1: Open Library Books API (miễn phí, hỗ trợ CORS)
+      // Tầng 1: Open Library Books API (miễn phí, hỗ trợ CORS, ẩn Referer)
       try {
         const olUrl = `https://openlibrary.org/api/books?bibkeys=ISBN:${encodeURIComponent(isbn)}&format=json&jscmd=data`;
-        const res = await fetch(olUrl, { signal: controller.signal });
+        const res = await fetch(olUrl, { referrerPolicy: 'no-referrer', credentials: 'omit', signal: controller.signal });
         if (res.ok) {
           const data = await res.json();
           const rec = data['ISBN:' + isbn];
@@ -529,7 +594,12 @@ const AppUtils = {
 
       // Tầng 2: Dự phòng Crossref theo bộ lọc ISBN
       const crUrl = `https://api.crossref.org/works?filter=isbn:${encodeURIComponent(isbn)}&rows=1`;
-      const crRes = await fetch(crUrl, { headers: { 'Accept': 'application/json' }, signal: controller.signal });
+      const crRes = await fetch(crUrl, {
+        headers: { 'Accept': 'application/json' },
+        referrerPolicy: 'no-referrer',
+        credentials: 'omit',
+        signal: controller.signal
+      });
       if (crRes.ok) {
         const crData = await crRes.json();
         const items = (crData.message && crData.message.items) || [];
@@ -569,22 +639,63 @@ const AppUtils = {
       .replace(/"/g, '&quot;');
   },
 
-  /** Render Markdown an toàn hoàn toàn offline (hỗ trợ tiêu đề, danh sách, bảng, blockquote) */
+  /** Trích danh sách mã [[paper_id]] xuất hiện trong ghi chú Markdown (bỏ qua khối `code`) */
+  extractNoteWikiLinks: function (mdText) {
+    const out = [];
+    const seen = new Set();
+    const stripped = String(mdText || '').replace(/`[^`]*`/g, ' ');
+    const matches = stripped.matchAll(/\[\[([A-Za-z0-9._-]{3,100})(?:\|[^\]]{1,80})?\]\]/g);
+    for (const m of matches) {
+      const id = m[1];
+      if (!seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+    return out;
+  },
+
+  /** Render Markdown an toàn hoàn toàn offline (hỗ trợ tiêu đề, danh sách, bảng, blockquote, p.N, [[paper_id]]) */
   renderMarkdownSafe: function (mdText) {
     const inlineFmt = (line) => {
       let s = this.escapeHtml(line);
       s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
       s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
       s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-      // Nhảy trang PDF trong ghi chú: [p.5], (p. 5), p.5, pp.12, tr.5 — v6.6.1: không bắt giữa từ (Step.3, Exp.2) và trong `code`
-      s = s.split(/(<code>[\s\S]*?<\/code>)/).map((part, idx) => idx % 2 ? part : part.replace(
-        /(?<![\p{L}\p{N}_])(\[?)(pp?\.|tr\.)\s*(\d{1,4})(?!\d)(\]?)/giu,
-        (m, ob, pre, num, cb) => {
-          const n = Number(num);
-          if (!n || n < 1) return m;
-          const label = pre.toLowerCase() + n;
-          return `<button type="button" class="md-page-link" data-jump-page="${n}" title="Nhảy tới trang ${n} trong PDF">${label}</button>`;
-        })).join('');
+      // Nhảy trang PDF [p.5] và liên kết chéo bài báo [[paper_id]] — v6.6.1/v6.7.1: không bắt giữa từ và trong `code`
+      s = s.split(/(<code>[\s\S]*?<\/code>)/).map((part, idx) => {
+        if (idx % 2) return part;
+        let p = part.replace(
+          /(?<![\p{L}\p{N}_])(\[?)(pp?\.|tr\.)\s*(\d{1,4})(?!\d)(\]?)/giu,
+          (m, ob, pre, num) => {
+            const n = Number(num);
+            if (!n || n < 1) return m;
+            const label = pre.toLowerCase() + n;
+            return `<button type="button" class="md-page-link" data-jump-page="${n}" title="Nhảy tới trang ${n} trong PDF">${label}</button>`;
+          }
+        );
+        p = p.replace(
+          /\[\[([A-Za-z0-9._-]{3,100})(?:\|([^\]]{1,80}))?\]\]/g,
+          (m, targetId, customLbl) => {
+            let titleAttr = 'Mở bài ' + targetId;
+            let shortLbl = customLbl ? customLbl.trim() : targetId;
+            try {
+              if (typeof App !== 'undefined' && App.state && Array.isArray(App.state.papers)) {
+                const found = App.state.papers.find(x => x.id === targetId);
+                if (found) {
+                  titleAttr = found.title || targetId;
+                  if (!customLbl) {
+                    const firstAuth = (found.authors && found.authors[0]) ? found.authors[0].split(/\s+/).pop() : '';
+                    shortLbl = firstAuth ? `${firstAuth} ${found.year || ''}`.trim() : targetId;
+                  }
+                }
+              }
+            } catch {}
+            return `<button type="button" class="md-paper-link" data-open-paper="${this.escapeHtml(targetId)}" title="${this.escapeHtml(titleAttr)}">↗ ${this.escapeHtml(shortLbl)}</button>`;
+          }
+        );
+        return p;
+      }).join('');
       return s;
     };
 
@@ -693,11 +804,79 @@ const PdfMetaExtractor = {
     ae: '10.1021/acsaem.'
   },
 
+  JUNK_TITLES_RE: /^(?:untitled(?:[-_\s]*\d+)?|unknown|no\s*title|none|null|document(?:[-_\s]*\d+)?|paper|article|manuscript|accepted\s+manuscript|author\s+manuscript|revised\s+manuscript|preprint|proof|galley\s+proof|template|cover|title\s+page|front\s+matter|full\s*text|figure\s*\d+|fig\.?\s*\d+|table\s*\d+|si|supporting\s+information)$/i,
+
+  JUNK_AUTHORS_SET: new Set([
+    'macmillan', 'macmillan publishers', 'macmillan publishers limited', 'nature publishing group',
+    'springer', 'springer nature', 'springer-verlag', 'elsevier', 'elsevier bv', 'elsevier inc', 'elsevier ltd',
+    'wiley', 'wiley-vch', 'john wiley & sons', 'ieee', 'acs', 'american chemical society',
+    'rsc', 'royal society of chemistry', 'the royal society of chemistry', 'iop', 'iop publishing',
+    'aip', 'aip publishing', 'aps', 'american physical society', 'taylor & francis', 'mdpi',
+    'frontiers', 'hindawi', 'oup', 'oxford university press', 'cambridge university press', 'aaas',
+    'jsap', 'the japan society of applied physics', 'ecs', 'electrochemical society',
+    'admin', 'administrator', 'user', 'owner', 'author', 'authors', 'unknown', 'untitled', 'none',
+    'pc', 'windows user', 'microsoft', 'latex', 'pdftex', 'dvips', 'arbortext', '3b2', 'typesetter', 'production'
+  ]),
+
+  isJunkTitle: function (rawTitle) {
+    const s = String(rawTitle || '').trim();
+    if (!s || s.length < 5) return true;
+    if (!/[\p{L}]/u.test(s)) return true;
+    if (this.JUNK_TITLES_RE.test(s)) return true;
+    if (/\.(?:docx?|xlsx?|pptx?|tex|pdf|indd|dvi|ps|eps|rtf)$/i.test(s)) return true;
+    if (/^(?:microsoft\s+word|powerpoint\s+presentation|adobe\s+indesign|quarkxpress|arXiv\s*:|doi\s*:|pii\s*:|10\.\d{4,9}\/|1-s2\.0-|s\d{4}-?\d{3}[\dx])/i.test(s)) return true;
+    if (!/\s/.test(s) && (/[_\d]/.test(s) || s.length < 16)) return true;
+    return false;
+  },
+
+  cleanAuthors: function (arr) {
+    if (!Array.isArray(arr)) return [];
+    const out = [];
+    for (const raw of arr) {
+      const cleaned = String(raw || '')
+        .replace(/[*†‡§¶‖#]+/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!cleaned || cleaned.length < 2 || cleaned.length > 70) continue;
+      if (!/[\p{L}]/u.test(cleaned)) continue;
+      const low = cleaned.toLowerCase().replace(/[.,]+$/g, '');
+      if (this.JUNK_AUTHORS_SET.has(low)) continue;
+      if (/^(?:https?:\/\/|doi:|orcid|department\b|university\b|institute\b|school\b)/i.test(cleaned)) continue;
+      out.push(cleaned);
+    }
+    return out;
+  },
+
+  _extractDoiFromPageTexts: function (pageTexts) {
+    if (!Array.isArray(pageTexts)) return '';
+    for (let p = 0; p < pageTexts.length; p++) {
+      let txt = String(pageTexts[p] || '').replace(/[\u2010-\u2015\u2212]/g, '-');
+      if (!txt) continue;
+      const refCut = txt.search(/(?:^|\n)\s*(?:references|bibliography|tài\s+liệu\s+tham\s+khảo|参考文献)\s*(?:\n|$)/i);
+      if (refCut > 80) txt = txt.slice(0, refCut);
+
+      const explicit = txt.match(/(?:doi\s*[:=]\s*|https?:\/\/(?:dx\.)?doi\.org\/)\s*(10\.\d{4,9}\/\s*[-._;()/:A-Za-z0-9]{2,})(?:[ \t]+([a-z0-9][-._a-z0-9]*\d[-._a-z0-9]*))?/i);
+      if (explicit) {
+        const joinedDoi = explicit[1].replace(/\/\s+/, '/') + (explicit[2] || '');
+        const d = AppUtils.normalizeDoi(joinedDoi);
+        if (this._isLikelyPaperDoi(d)) return d;
+      }
+      if (p <= 1) {
+        const direct = txt.match(/\b(10\.\d{4,9}\/[-._;()/:A-Za-z0-9]{4,})/);
+        if (direct) {
+          const d = AppUtils.normalizeDoi(direct[1]);
+          if (this._isLikelyPaperDoi(d)) return d;
+        }
+      }
+    }
+    return '';
+  },
+
   extractFromFile: async function (file) {
     const result = {
       doi: '', isbn: '', title: '', authors: [], year: null, journal: '',
-      book_title: '', publisher: '', pages: '', venue: '',
-      doc_type: 'article', isSupportingInfo: false, source: ''
+      book_title: '', publisher: '', pages: '', edition: '', venue: '',
+      doc_type: 'article', isSupportingInfo: false, hasExplicitThesis: false, source: ''
     };
     if (!file) return result;
     const fileName = file.name || '';
@@ -705,7 +884,6 @@ const PdfMetaExtractor = {
     const yearInName = fileName.match(/(?:^|[^\d])((?:19|20)\d{2})(?:[^\d]|$)/);
     const cleanTitleFromName = fileName.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').replace(/\s+/g, ' ').trim();
 
-    // File ảnh / PowerPoint → mặc định là Poster
     if (['png', 'jpg', 'jpeg', 'webp', 'pptx'].includes(ext)) {
       result.doc_type = 'poster';
       result.title = cleanTitleFromName;
@@ -714,7 +892,6 @@ const PdfMetaExtractor = {
       return result;
     }
 
-    // File EPUB → mặc định là Sách, thử đọc ISBN từ tên file
     if (ext === 'epub') {
       result.doc_type = 'book';
       result.title = cleanTitleFromName;
@@ -738,33 +915,108 @@ const PdfMetaExtractor = {
       const tailBuf = new Uint8Array(await file.slice(tailStart, size).arrayBuffer());
       tailText = this._bytesToLatin1(tailBuf);
     }
-    const rawText = headText + '\n' + tailText;
+    const dictText = headText + '\n' + tailText;
 
-    const xmp = this._parseXmpMetadata(rawText);
+    const xmp = this._parseXmpMetadata(dictText);
     if (xmp.doi) { result.doi = xmp.doi; result.source = 'PDF XMP'; }
-    if (xmp.title) result.title = xmp.title;
-    if (xmp.authors.length > 0) result.authors = xmp.authors;
+    if (xmp.title && !this.isJunkTitle(xmp.title)) result.title = xmp.title;
+    const xmpAuthors = this.cleanAuthors(xmp.authors);
+    if (xmpAuthors.length > 0) result.authors = xmpAuthors;
     if (xmp.year) result.year = xmp.year;
     if (xmp.journal) result.journal = xmp.journal;
 
-    const info = this._parsePdfInfoDict(rawText);
+    const info = this._parsePdfInfoDict(dictText);
     if (!result.doi && info.doi) { result.doi = info.doi; result.source = 'PDF Info'; }
-    if (!result.title && info.title) result.title = info.title;
-    if (result.authors.length === 0 && info.authors.length > 0) result.authors = info.authors;
+    if (!result.title && info.title && !this.isJunkTitle(info.title)) result.title = info.title;
+    if (result.authors.length === 0) {
+      const infoAuthors = this.cleanAuthors(info.authors);
+      if (infoAuthors.length > 0) result.authors = infoAuthors;
+    }
     if (!result.year && info.year) result.year = info.year;
 
+    // Không quét DOI/ISBN tự do ở tailText để tránh bắt nhầm mục Tài liệu tham khảo (L31)
     if (!result.doi) {
-      const uriDoi = this._findDoiInRawText(rawText);
+      const uriDoi = this._findDoiInRawText(headText.slice(0, 600000));
       if (uriDoi) { result.doi = uriDoi; result.source = 'PDF URI/Text'; }
     }
+    result.isbn = AppUtils.normalizeIsbn(fileName) || this._findIsbnInRawText(headText.slice(0, 350000));
 
-    // Quét ISBN trong văn bản thô & tên file
-    result.isbn = this._findIsbnInRawText(rawText) || AppUtils.normalizeIsbn(fileName);
+    // Giải mã sâu 3 trang đầu bằng PDF.js (CID/ToUnicode, ObjStm, link DOI, tiêu đề cỡ chữ lớn nhất, trường đào tạo)
+    let pdfjsMeta = null;
+    if (typeof PdfJsReader !== 'undefined' && typeof PdfJsReader.inspectFirstPages === 'function') {
+      try {
+        pdfjsMeta = await PdfJsReader.inspectFirstPages(file, { maxPages: 3 });
+      } catch {}
+    }
+
+    let snippet = '';
+    if (pdfjsMeta) {
+      const xm = pdfjsMeta.xmp || {};
+      const inf = pdfjsMeta.info || {};
+      if (!result.doi) {
+        const metaDoiCand = xm['prism:doi'] || xm['pdfx:doi'] || xm['dc:identifier'] ||
+          (inf.Custom && (inf.Custom.doi || inf.Custom.DOI || inf.Custom['prism:doi'])) || inf.Subject || '';
+        const cleanMetaDoi = AppUtils.normalizeDoi(Array.isArray(metaDoiCand) ? metaDoiCand.join(' ') : metaDoiCand);
+        if (this._isLikelyPaperDoi(cleanMetaDoi)) {
+          result.doi = cleanMetaDoi;
+          result.source = 'PDF Metadata nén';
+        }
+      }
+      if (!result.doi && pdfjsMeta.annotDois && pdfjsMeta.annotDois.length > 0) {
+        for (const ad of pdfjsMeta.annotDois) {
+          if (this._isLikelyPaperDoi(ad)) {
+            result.doi = ad;
+            result.source = 'Link DOI trang đầu';
+            break;
+          }
+        }
+      }
+      if (pdfjsMeta.pageTexts && pdfjsMeta.pageTexts.length > 0) {
+        const pageDoi = this._extractDoiFromPageTexts(pdfjsMeta.pageTexts);
+        if (pageDoi && (!result.doi || (pageDoi.startsWith(result.doi) && pageDoi.length > result.doi.length))) {
+          result.doi = pageDoi;
+          result.source = 'Văn bản trang đầu PDF';
+        }
+      }
+      if (!result.journal && xm['prism:publicationname']) {
+        result.journal = AppUtils.htmlSubSupToUnicode(String(xm['prism:publicationname']));
+      }
+      if (!result.title && inf.Title && !this.isJunkTitle(inf.Title)) {
+        result.title = AppUtils.htmlSubSupToUnicode(String(inf.Title));
+      }
+      if (!result.title && pdfjsMeta.visualTitle && !this.isJunkTitle(pdfjsMeta.visualTitle)) {
+        result.title = pdfjsMeta.visualTitle;
+        if (!result.source) result.source = 'Tiêu đề trang đầu PDF';
+      }
+      if (result.authors.length === 0 && inf.Author) {
+        const ia = this.cleanAuthors(String(inf.Author).split(/[;,]|\band\b/i));
+        if (ia.length > 0) result.authors = ia;
+      }
+      if (result.authors.length === 0 && pdfjsMeta.visualAuthors && pdfjsMeta.visualAuthors.length > 0) {
+        const va = this.cleanAuthors(pdfjsMeta.visualAuthors);
+        if (va.length > 0) result.authors = va;
+      }
+      if (!result.isbn && !result.doi && pdfjsMeta.pageTexts && pdfjsMeta.pageTexts.length > 0) {
+        result.isbn = this._findIsbnInRawText(pdfjsMeta.pageTexts.slice(0, 2).join('\n'));
+        if (result.isbn && !result.source) result.source = 'ISBN trang đầu PDF';
+      }
+      if (pdfjsMeta.pageTexts && pdfjsMeta.pageTexts.length > 0) {
+        snippet = pdfjsMeta.pageTexts.join('\n').slice(0, 3500);
+        if (!result.year) {
+          const p12 = pdfjsMeta.pageTexts.slice(0, 2).join('\n');
+          const ym = p12.match(/(?:published|accepted|received|copyright|©|\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\b|năm|年)[^\d\n]{0,28}((?:19|20)\d{2})\b/i);
+          if (ym) {
+            const y = Number(ym[1]);
+            if (y >= 1950 && y <= 2035) result.year = y;
+          }
+        }
+      }
+    }
 
     if ((!result.doi || !result.isbn) && typeof DecompressionStream === 'function') {
       const streamHits = await this._scanCompressedStreams(headBuf, headText);
       if (!result.doi && streamHits.doi) { result.doi = streamHits.doi; result.source = 'Nội dung trang PDF'; }
-      if (!result.isbn && streamHits.isbn) {
+      if (!result.isbn && !result.doi && streamHits.isbn) {
         result.isbn = streamHits.isbn;
         if (!result.source) result.source = 'ISBN trong trang PDF';
       }
@@ -776,17 +1028,35 @@ const PdfMetaExtractor = {
     }
     if (result.isbn && !result.source) result.source = 'ISBN trong PDF';
 
-    // Gợi ý loại tài liệu theo tín hiệu tên file, dung lượng và ISBN
+    let utf8Head = '';
+    try { utf8Head = new TextDecoder('utf-8', { fatal: false }).decode(headBuf.subarray(0, Math.min(headBuf.length, 65536))); } catch {}
+    const thesisSignal = [fileName, result.title || '', snippet.slice(0, 2600), utf8Head.slice(0, 4000)].join('\n');
+    const isThesisName = /(?:^|[\s._-])(thesis|dissertation|phd[-_ ]?thesis|master[-_ ]?thesis)(?:[\s._-\d]|$)/i.test(fileName);
+    const isThesisBody = /\b(doctoral\s+dissertation|ph\.?d\.?\s+(?:thesis|dissertation)|master'?s?\s+(?:thesis|dissertation)|bachelor'?s?\s+thesis|graduation\s+thesis|submitted\s+in\s+partial\s+fulfillment|thesis\s+submitted\s+(?:to|in)|dissertation\s+submitted\s+(?:to|in)|degree\s+of\s+doctor\s+of\s+philosophy|degree\s+of\s+master)\b/i.test(thesisSignal)
+      || /(博士論文|博士学位論文|修士論文|修士学位論文|学位論文|卒業論文)/.test(thesisSignal);
+
+    const numPages = (pdfjsMeta && pdfjsMeta.numPages) || 0;
     if (/\bposter\b/i.test(fileName)) {
       result.doc_type = 'poster';
+    } else if (isThesisName || isThesisBody) {
+      result.doc_type = 'thesis';
+      result.hasExplicitThesis = true;
+      if (/master|thạc\s*sĩ|thac[-_ ]?si|修士/iu.test(thesisSignal)) result.edition = "Master's Thesis";
+      else if (/bachelor|cử\s*nhân|卒業論文/iu.test(thesisSignal)) result.edition = "Bachelor's Thesis";
+      else if (/ph\.?d|doctoral|doctor\s+of\s+philosophy|tiến\s*sĩ|tien[-_ ]?si|博士/iu.test(thesisSignal)) result.edition = 'Doctoral Dissertation';
+      if (pdfjsMeta && pdfjsMeta.institution) result.publisher = pdfjsMeta.institution;
     } else if (/(?:^|[\s._-])(ch|chap|chapter)[\s._-]?\d+/i.test(fileName)) {
       result.doc_type = 'chapter';
-    } else if ((result.isbn && !result.doi) || /\b(book|textbook|handbook|monograph)\b/i.test(fileName) || size > 25 * 1024 * 1024) {
+    } else if (
+      (result.isbn && !result.doi) ||
+      /\b(book|textbook|handbook|monograph)\b/i.test(fileName) ||
+      ((numPages >= 90 || (numPages === 0 && size > 35 * 1024 * 1024)) && !result.doi && !result.journal)
+    ) {
       result.doc_type = 'book';
     }
 
     if (!result.year && yearInName) result.year = Number(yearInName[1]);
-    if (result.title && (/\.(docx?|tex|pdf|indd)$/i.test(result.title) || /^Microsoft Word/i.test(result.title))) {
+    if (result.title && this.isJunkTitle(result.title)) {
       result.title = '';
     }
     return result;

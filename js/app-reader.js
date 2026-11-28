@@ -48,6 +48,8 @@ Object.assign(App, {
       if (this.state.readerPaperId) this.openPaperPdfExternal(this.state.readerPaperId);
     });
 
+    this._bindPdfHighlightPopup();
+
     // Kéo đổi tỉ lệ giữa khung đọc và khung Ghi chú/Thông số (chuột + cảm ứng)
     const splitter = document.getElementById('readerSplitter');
     const layout = document.getElementById('workspaceLayout');
@@ -98,6 +100,7 @@ Object.assign(App, {
   },
 
   setReaderMobilePane: function (pane) {
+    if (this.hidePdfSelectionPopup) this.hidePdfSelectionPopup();
     const layout = document.getElementById('workspaceLayout');
     const isNotes = pane === 'notes';
     layout.classList.toggle('reader-mobile-notes', isNotes);
@@ -129,6 +132,7 @@ Object.assign(App, {
   },
 
   closeReader: function () {
+    this.hidePdfSelectionPopup();
     PdfJsReader.close();
     this._revokeReaderBlob();
     this.state.readerOpen = false;
@@ -155,7 +159,7 @@ Object.assign(App, {
         const a = document.createElement('a');
         a.href = this.state.readerBlobUrl;
         a.target = '_blank';
-        a.rel = 'noopener';
+        a.rel = 'noopener noreferrer';
         document.body.appendChild(a);
         a.click();
         setTimeout(() => a.remove(), 1000);
@@ -229,6 +233,7 @@ Object.assign(App, {
     const zoomGroup = document.getElementById('readerZoomGroup');
     zoomGroup.classList.toggle('hidden', pdfEngine === 'native');
     document.getElementById('btnReaderFind').classList.toggle('hidden', pdfEngine !== 'pdfjs');
+    this.hidePdfSelectionPopup();
     this.closeReaderFindBar();
     document.getElementById('readerZoomVal').textContent = '100%';
 
@@ -267,7 +272,15 @@ Object.assign(App, {
           await PdfJsReader.open(stage, asset.file, {
             title: paper.title || paper.id,
             paperId: paper.id,
-            initialPage: targetPage || 0
+            initialPage: targetPage || 0,
+            highlights: paper.highlights || [],
+            onTextSelected: (payload) => {
+              if (payload) this.showPdfSelectionPopup(payload);
+              else if (!this._hlPopupExistingId) this.hidePdfSelectionPopup();
+            },
+            onHighlightClick: (hl, anchorRect) => {
+              this.showExistingHighlightPopup(hl, anchorRect);
+            }
           });
           if (!targetPage && PdfJsReader._curPage > 1) {
             this.showToast(`Đã mở lại trang ${PdfJsReader._curPage}.`, '');
@@ -497,6 +510,350 @@ Object.assign(App, {
         }
       }, this.OFFLINE_GRACE_MS);
     });
+  },
+
+  /* ---------- v6.7.1: BÔI MÀU HIGHLIGHT TRÊN PDF & TRÍCH DẪN 1 CHẠM (ĐỒNG BỘ PC v1.6, TỐI ƯU CẢM ỨNG iPadOS) ---------- */
+  _pendingSelPayload: null,
+  _hlPopupExistingId: '',
+
+  _bindPdfHighlightPopup: function () {
+    const popup = document.getElementById('pdfSelPopup');
+    if (!popup) return;
+
+    // Giữ vùng bôi đen không bị mất khi chạm vào các nút trên thanh nổi
+    popup.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+
+    popup.addEventListener('click', async (e) => {
+      const swatch = e.target.closest('[data-hl-color]');
+      if (swatch) {
+        const col = swatch.dataset.hlColor;
+        PdfJsReader._activeColor = col;
+        try { localStorage.setItem('rh_hl_color', col); } catch {}
+        popup.querySelectorAll('[data-hl-color]').forEach(b => b.classList.toggle('active', b.dataset.hlColor === col));
+        if (this._hlPopupExistingId && this.state.readerPaperId) {
+          await this.updatePdfHighlightColor(this.state.readerPaperId, this._hlPopupExistingId, col);
+        }
+        return;
+      }
+
+      const actBtn = e.target.closest('[data-hl-action]');
+      if (!actBtn || !this.state.readerPaperId) return;
+      const act = actBtn.dataset.hlAction;
+      const pid = this.state.readerPaperId;
+
+      if (this.state.offlineReadOnly) {
+        this.showToast('Đang xem bản đệm ngoại tuyến (chỉ đọc).', '');
+        return;
+      }
+
+      if (act === 'both' && this._pendingSelPayload) {
+        const pl = this._pendingSelPayload;
+        this.hidePdfSelectionPopup();
+        try { window.getSelection().removeAllRanges(); } catch {}
+        await this.createPdfHighlight(pid, pl, PdfJsReader._activeColor || 'yellow', true);
+      } else if (act === 'hl-only' && this._pendingSelPayload) {
+        const pl = this._pendingSelPayload;
+        this.hidePdfSelectionPopup();
+        try { window.getSelection().removeAllRanges(); } catch {}
+        await this.createPdfHighlight(pid, pl, PdfJsReader._activeColor || 'yellow', false);
+      } else if (act === 'quote-only' && this._pendingSelPayload) {
+        const pl = this._pendingSelPayload;
+        this.hidePdfSelectionPopup();
+        try { window.getSelection().removeAllRanges(); } catch {}
+        await this.insertPdfQuoteToNote(pid, pl.text, pl.pageNum);
+      } else if (act === 'quote-existing' && this._hlPopupExistingId) {
+        const paper = this.state.papers.find(p => p.id === pid);
+        const hl = (paper && paper.highlights || []).find(h => h.id === this._hlPopupExistingId);
+        this.hidePdfSelectionPopup();
+        if (hl) await this.insertPdfQuoteToNote(pid, hl.text, hl.page);
+      } else if (act === 'delete-existing' && this._hlPopupExistingId) {
+        const hlId = this._hlPopupExistingId;
+        this.hidePdfSelectionPopup();
+        await this.deletePdfHighlight(pid, hlId);
+      }
+    });
+  },
+
+  _positionPdfPopup: function (anchorRect) {
+    const popup = document.getElementById('pdfSelPopup');
+    const pane = document.getElementById('readerPane');
+    if (!popup || !pane || !anchorRect) return;
+    const paneRect = pane.getBoundingClientRect();
+    popup.classList.remove('hidden');
+
+    const popW = popup.offsetWidth || 300;
+    const popH = popup.offsetHeight || 46;
+    const centerX = ((anchorRect.left + anchorRect.right) / 2) - paneRect.left;
+    const clampedLeft = Math.max(8, Math.min(Math.max(8, paneRect.width - popW - 8), Math.round(centerX - popW / 2)));
+
+    // Trên cảm ứng Safari iPadOS, thanh Copy/Look Up gốc của hệ điều hành luôn nổi PHÍA TRÊN vùng chọn:
+    // đặt thanh Highlight của app xuống PHÍA DƯỚI vùng chọn (cách 18 px cho mấu kéo xanh) để không đè nhau!
+    const isTouch = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || PdfJsReader.isTouchMobile();
+    let top;
+    if (isTouch) {
+      top = Math.round(anchorRect.bottom - paneRect.top + 18);
+      if (top + popH > paneRect.height - 10) {
+        top = Math.max(48, Math.round(anchorRect.top - paneRect.top - popH - 52));
+      }
+    } else {
+      top = Math.round(anchorRect.top - paneRect.top - popH - 8);
+      if (top < 46) {
+        top = Math.min(paneRect.height - popH - 8, Math.round(anchorRect.bottom - paneRect.top + 8));
+      }
+    }
+    popup.style.left = clampedLeft + 'px';
+    popup.style.top = Math.max(46, Math.min(Math.max(46, paneRect.height - popH - 8), top)) + 'px';
+  },
+
+  showPdfSelectionPopup: function (payload) {
+    const popup = document.getElementById('pdfSelPopup');
+    if (!popup || !payload || this.state.offlineReadOnly) return;
+    this._pendingSelPayload = payload;
+    this._hlPopupExistingId = '';
+    const activeCol = PdfJsReader._activeColor || 'yellow';
+    const swatches = Object.entries(PdfJsReader.HL_COLORS).map(([k, v]) =>
+      `<button type="button" class="hl-swatch ${k === activeCol ? 'active' : ''}" data-hl-color="${k}" style="--sw:${v.swatch}" title="Màu ${v.label}" aria-label="Màu ${v.label}"></button>`
+    ).join('');
+
+    popup.innerHTML = `
+      <div class="hl-swatches">${swatches}</div>
+      <button type="button" class="hl-pop-btn primary" data-hl-action="both" title="Lưu đánh dấu trên PDF và dán câu trích kèm [p.${payload.pageNum}] vào Ghi chú">
+        Tô &amp; Ghi chú [p.${payload.pageNum}]
+      </button>
+      <button type="button" class="hl-pop-btn" data-hl-action="hl-only" title="Chỉ tô sáng trên trang PDF">Chỉ tô</button>
+      <button type="button" class="hl-pop-btn" data-hl-action="quote-only" title="Chỉ dán trích dẫn kèm [p.${payload.pageNum}] vào Ghi chú">Chỉ trích</button>
+    `;
+    this._positionPdfPopup(payload.anchorRect);
+  },
+
+  showExistingHighlightPopup: function (hl, anchorRect) {
+    const popup = document.getElementById('pdfSelPopup');
+    if (!popup || !hl || this.state.offlineReadOnly) return;
+    this._pendingSelPayload = null;
+    this._hlPopupExistingId = hl.id;
+    const curCol = hl.color || 'yellow';
+    const swatches = Object.entries(PdfJsReader.HL_COLORS).map(([k, v]) =>
+      `<button type="button" class="hl-swatch ${k === curCol ? 'active' : ''}" data-hl-color="${k}" style="--sw:${v.swatch}" title="Đổi sang màu ${v.label}" aria-label="Màu ${v.label}"></button>`
+    ).join('');
+
+    popup.innerHTML = `
+      <div class="hl-swatches">${swatches}</div>
+      <button type="button" class="hl-pop-btn primary" data-hl-action="quote-existing" title="Chèn đoạn đã đánh dấu này vào Ghi chú kèm [p.${hl.page}]">
+        → Ghi chú [p.${hl.page}]
+      </button>
+      <button type="button" class="hl-pop-btn danger" data-hl-action="delete-existing" title="Xóa vết đánh dấu này khỏi PDF">Xóa ✕</button>
+    `;
+    this._positionPdfPopup(anchorRect);
+  },
+
+  hidePdfSelectionPopup: function () {
+    this._pendingSelPayload = null;
+    this._hlPopupExistingId = '';
+    const popup = document.getElementById('pdfSelPopup');
+    if (popup) popup.classList.add('hidden');
+  },
+
+  insertPdfQuoteToNote: async function (paperId, text, pageNum, silentToast) {
+    if (this.state.offlineReadOnly) {
+      this.showToast('Đang xem bản đệm ngoại tuyến (chỉ đọc).', '');
+      return false;
+    }
+    if (this.state.selectedPaperId !== paperId) {
+      await this.openQuickPeek(paperId);
+    }
+    // Trên màn hình rộng (Split-View 2 cột cạnh nhau), chuyển tab phải sang Ghi chú; trên iPad dọc giữ nguyên trang PDF đang đọc
+    const isNarrow = window.matchMedia && window.matchMedia('(max-width: 860px)').matches;
+    if (!isNarrow && this.state.peekTab !== 'note') {
+      this.state.peekTab = 'note';
+      this.applyPeekTab();
+    }
+    const ok = await NoteEditor.appendQuoteFromPdf(text, pageNum);
+    if (ok && !silentToast) {
+      this.showToast(`Đã chèn trích dẫn [p.${pageNum}] vào Ghi chú.`, 'success');
+    }
+    return ok;
+  },
+
+  createPdfHighlight: async function (paperId, payload, color, alsoQuote) {
+    if (this.state.offlineReadOnly) {
+      this.showToast('Đang xem bản đệm ngoại tuyến (chỉ đọc).', '');
+      return null;
+    }
+    const paper = this.state.papers.find(p => p.id === paperId);
+    if (!paper || !payload) return null;
+
+    const hlObj = {
+      id: 'hl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      page: Number(payload.pageNum) || 1,
+      text: String(payload.text || '').slice(0, 2000),
+      color: PdfJsReader.HL_COLORS[color] ? color : 'yellow',
+      rects: payload.rects || [],
+      created_at: new Date().toISOString()
+    };
+
+    try {
+      const saved = await this.saveMetaQueued(paperId, (d) => {
+        if (!Array.isArray(d.highlights)) d.highlights = [];
+        d.highlights.push(hlObj);
+      });
+      if (PdfJsReader.isActive() && PdfJsReader._paperId === paperId) {
+        PdfJsReader.setHighlights(saved.highlights || [], hlObj.id);
+      }
+      if (this.state.selectedPaperId === paperId) {
+        this.renderPeekHighlights(saved);
+      }
+      if (alsoQuote) {
+        await this.insertPdfQuoteToNote(paperId, hlObj.text, hlObj.page, true);
+        this.showToast(`Đã tô màu & chèn trích dẫn [p.${hlObj.page}] vào Ghi chú.`, 'success');
+      } else {
+        this.showToast(`Đã lưu đánh dấu tại trang ${hlObj.page}.`, 'success');
+      }
+      return hlObj;
+    } catch (err) {
+      if (err && err.code === 'GDRIVE_AUTH_EXPIRED') {
+        this.handleAuthExpired();
+        return null;
+      }
+      this.showToast('Chưa lưu được đánh dấu: ' + err.message, 'error');
+      return null;
+    }
+  },
+
+  updatePdfHighlightColor: async function (paperId, hlId, newColor) {
+    if (!PdfJsReader.HL_COLORS[newColor] || this.state.offlineReadOnly) return;
+    try {
+      const saved = await this.saveMetaQueued(paperId, (d) => {
+        const target = (d.highlights || []).find(h => h.id === hlId);
+        if (target) target.color = newColor;
+      });
+      if (PdfJsReader.isActive() && PdfJsReader._paperId === paperId) {
+        PdfJsReader.setHighlights(saved.highlights || []);
+      }
+      if (this.state.selectedPaperId === paperId) {
+        this.renderPeekHighlights(saved);
+      }
+    } catch (err) {
+      if (err && err.code === 'GDRIVE_AUTH_EXPIRED') {
+        this.handleAuthExpired();
+        return;
+      }
+      this.showToast('Lỗi đổi màu đánh dấu: ' + err.message, 'error');
+    }
+  },
+
+  deletePdfHighlight: async function (paperId, hlId) {
+    if (this.state.offlineReadOnly) return;
+    try {
+      const saved = await this.saveMetaQueued(paperId, (d) => {
+        d.highlights = (d.highlights || []).filter(h => h && h.id !== hlId);
+      });
+      if (PdfJsReader.isActive() && PdfJsReader._paperId === paperId) {
+        PdfJsReader.setHighlights(saved.highlights || []);
+      }
+      if (this.state.selectedPaperId === paperId) {
+        this.renderPeekHighlights(saved);
+      }
+      this.showToast('Đã xóa vết đánh dấu khỏi PDF.', '');
+    } catch (err) {
+      if (err && err.code === 'GDRIVE_AUTH_EXPIRED') {
+        this.handleAuthExpired();
+        return;
+      }
+      this.showToast('Lỗi xóa đánh dấu: ' + err.message, 'error');
+    }
+  },
+
+  renderPeekHighlights: function (paper) {
+    const mount = document.getElementById('peekHighlightsMount');
+    const cntEl = document.getElementById('peekHlCount');
+    const list = Array.isArray(paper && paper.highlights) ? [...paper.highlights] : [];
+    if (cntEl) cntEl.textContent = String(list.length);
+    if (!mount) return;
+
+    if (list.length === 0) {
+      mount.innerHTML = `
+        <div class="peek-hl-empty">
+          <p>Chưa có đoạn đánh dấu nào trong bài này.</p>
+          <small>Mở PDF, <strong>chạm bôi đen đoạn văn hoặc số liệu</strong> rồi bấm nút nổi <strong>“Tô &amp; Ghi chú [p.N]”</strong>.</small>
+        </div>
+      `;
+      return;
+    }
+
+    list.sort((a, b) => (Number(a.page) - Number(b.page)) || String(a.created_at || '').localeCompare(String(b.created_at || '')));
+    const esc = AppUtils.escapeHtml.bind(AppUtils);
+    const ro = Boolean(this.state.offlineReadOnly);
+
+    mount.innerHTML = `
+      <div class="peek-hl-toolbar">
+        <span class="muted-note">${list.length} đoạn đã đánh dấu trên PDF</span>
+        <button type="button" id="btnHlInsertAllNotes" class="btn btn-outline btn-sm" ${ro ? 'disabled' : ''} title="Chèn toàn bộ các đoạn đánh dấu chưa có trong Ghi chú sang Markdown">Chèn tất cả vào Ghi chú</button>
+      </div>
+      <div class="peek-hl-list">
+        ${list.map(h => {
+          const colInfo = PdfJsReader.HL_COLORS[h.color] || PdfJsReader.HL_COLORS.yellow;
+          return `
+            <div class="peek-hl-card" data-hlid="${esc(h.id)}" style="--hl-bar:${colInfo.swatch}">
+              <div class="peek-hl-text">“${esc(h.text)}”</div>
+              <div class="peek-hl-actions">
+                <button type="button" class="md-page-link" data-hl-jump="${Number(h.page) || 1}" data-hlid="${esc(h.id)}" title="Nhảy tới vị trí đánh dấu ở trang ${Number(h.page) || 1}">p.${Number(h.page) || 1}</button>
+                <span class="spacer"></span>
+                <button type="button" class="nt-btn" data-hl-quote="${esc(h.id)}" ${ro ? 'disabled' : ''} title="Dán đoạn này kèm [p.${Number(h.page) || 1}] vào Ghi chú">→ Ghi chú</button>
+                <button type="button" class="btn-icon danger" data-hl-del="${esc(h.id)}" ${ro ? 'disabled' : ''} title="Xóa đánh dấu này" aria-label="Xóa đánh dấu">${AppUtils.icon('trash', 'ic-sm')}</button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+
+    mount.querySelectorAll('[data-hl-jump]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const pg = Number(btn.dataset.hlJump) || 1;
+        const hid = btn.dataset.hlid;
+        await this.jumpToPaperPage(paper.id, pg);
+        if (PdfJsReader.isActive() && PdfJsReader._paperId === paper.id) {
+          const latest = this.state.papers.find(p => p.id === paper.id) || paper;
+          PdfJsReader.setHighlights(latest.highlights || [], hid);
+        }
+      });
+    });
+
+    mount.querySelectorAll('[data-hl-quote]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const h = list.find(x => x.id === btn.dataset.hlQuote);
+        if (h) await this.insertPdfQuoteToNote(paper.id, h.text, h.page);
+      });
+    });
+
+    mount.querySelectorAll('[data-hl-del]').forEach(btn => {
+      btn.addEventListener('click', () => this.deletePdfHighlight(paper.id, btn.dataset.hlDel));
+    });
+
+    const btnAll = document.getElementById('btnHlInsertAllNotes');
+    if (btnAll) {
+      btnAll.addEventListener('click', async () => {
+        if (this.state.offlineReadOnly) return;
+        const ta = document.getElementById('noteTextarea');
+        const curNote = ta ? ta.value : '';
+        let added = 0;
+        for (const h of list) {
+          if (h.text && !curNote.includes(h.text.slice(0, 45))) {
+            await NoteEditor.appendQuoteFromPdf(h.text, h.page);
+            added++;
+          }
+        }
+        this.state.peekTab = 'note';
+        this.applyPeekTab();
+        this.showToast(
+          added > 0 ? `Đã chèn thêm ${added} đoạn đánh dấu vào Ghi chú.` : 'Tất cả đoạn đánh dấu đều đã có sẵn trong Ghi chú.',
+          added > 0 ? 'success' : ''
+        );
+      });
+    }
   }
 });
 

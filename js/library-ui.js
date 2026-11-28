@@ -82,7 +82,7 @@ const LibraryUI = {
   renderDocTypeFilters: function (scopedPapers, activeDocType, onSelect) {
     const ul = document.getElementById('docTypeFilterList');
     if (!ul) return;
-    const counts = { all: scopedPapers.length, article: 0, chapter: 0, book: 0, poster: 0 };
+    const counts = { all: scopedPapers.length, article: 0, thesis: 0, chapter: 0, book: 0, poster: 0 };
     scopedPapers.forEach(p => {
       const dt = AppUtils.getDocType(p);
       counts[dt] = (counts[dt] || 0) + 1;
@@ -289,6 +289,26 @@ const LibraryUI = {
     }
   },
 
+  /** Cập nhật nhanh dòng đang chọn mà không phải dựng lại toàn bộ hàng trăm dòng của bảng trên iPad */
+  updateSelectedRow: function (selectedId) {
+    const tbody = document.getElementById('paperTableBody');
+    if (!tbody) return;
+    tbody.querySelectorAll('tr.paper-row.selected').forEach(tr => {
+      if (tr.dataset.id !== selectedId) {
+        tr.classList.remove('selected');
+        tr.setAttribute('aria-selected', 'false');
+      }
+    });
+    if (selectedId) {
+      const sel = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(selectedId) : selectedId;
+      const target = tbody.querySelector(`tr.paper-row[data-id="${sel}"]`);
+      if (target) {
+        target.classList.add('selected');
+        target.setAttribute('aria-selected', 'true');
+      }
+    }
+  },
+
   renderQuickPeek: async function (paper, noteText, allFolders, callbacks) {
     const drawer = document.getElementById('quickPeek');
     if (!paper) {
@@ -329,11 +349,16 @@ const LibraryUI = {
     const dtInfo = AppUtils.DOC_TYPES[dtKey];
     const openLbl = AppUtils.getOpenAssetLabel(paper);
     const doiHtml = paper.doi
-      ? `<a href="https://doi.org/${encodeURI(paper.doi)}" target="_blank" rel="noopener">${AppUtils.escapeHtml(paper.doi)}</a>`
+      ? `<a href="https://doi.org/${encodeURI(paper.doi)}" target="_blank" rel="noopener noreferrer">${AppUtils.escapeHtml(paper.doi)}</a>`
       : '—';
 
     let extraMetaRows = '';
-    if (dtKey === 'chapter') {
+    if (dtKey === 'thesis') {
+      extraMetaRows = `
+        <dt>Trường / Viện</dt><dd>${AppUtils.escapeHtml(paper.publisher || paper.journal || '—')} (${paper.year || '—'})</dd>
+        ${paper.edition ? `<dt>Cấp bậc</dt><dd>${AppUtils.escapeHtml(paper.edition)}</dd>` : ''}
+        ${paper.doi ? `<dt>DOI</dt><dd class="mono">${doiHtml}</dd>` : ''}`;
+    } else if (dtKey === 'chapter') {
       extraMetaRows = `
         <dt>Tên sách</dt><dd>${AppUtils.escapeHtml(paper.book_title || '—')} (${paper.year || '—'})</dd>
         ${paper.pages ? `<dt>Chương</dt><dd>${AppUtils.escapeHtml(paper.pages)}</dd>` : ''}
@@ -378,7 +403,7 @@ const LibraryUI = {
 
       <div class="peek-inline-controls">
         <button id="peekOpenPdf" class="btn btn-primary btn-sm" ${hasPdf ? '' : 'disabled'}>${AppUtils.icon(dtInfo.icon)} ${openLbl}</button>
-        ${DriveStorage.isCloudMode() && hasPdf && paper._runtime && paper._runtime.cloudPdfId ? `<a class="btn btn-outline btn-sm" href="https://drive.google.com/file/d/${encodeURIComponent(paper._runtime.cloudPdfId)}/view" target="_blank" rel="noopener" style="text-decoration:none;" title="Mở tệp trên ứng dụng Google Drive">${AppUtils.icon('external')} Drive</a>` : ''}
+        ${DriveStorage.isCloudMode() && hasPdf && paper._runtime && paper._runtime.cloudPdfId ? `<a class="btn btn-outline btn-sm" href="https://drive.google.com/file/d/${encodeURIComponent(paper._runtime.cloudPdfId)}/view" target="_blank" rel="noopener noreferrer" style="text-decoration:none;" title="Mở tệp trên ứng dụng Google Drive">${AppUtils.icon('external')} Drive</a>` : ''}
         <button id="peekEditMeta" class="btn btn-outline btn-sm">${AppUtils.icon('edit')} Sửa</button>
         <button id="peekCopyCite" class="btn btn-outline btn-sm">${AppUtils.icon('copy')} Trích dẫn</button>
         <button id="peekCopyBib" class="btn btn-outline btn-sm" title="Sao chép mã BibTeX (.bib) cho LaTeX / Overleaf">BibTeX</button>
@@ -386,11 +411,15 @@ const LibraryUI = {
         <button id="peekDeletePaper" class="btn btn-danger-outline btn-sm">${AppUtils.icon('trash')} Xóa</button>
       </div>
 
+      <div id="peekLinksMount" class="peek-related-box hidden"></div>
+
       <div class="peek-tabs" role="tablist">
         <button type="button" class="peek-tab" data-peek-tab="note" role="tab">Ghi chú</button>
+        <button type="button" class="peek-tab" data-peek-tab="highlights" role="tab">Đánh dấu <span class="tab-count" id="peekHlCount">${(paper.highlights || []).length}</span></button>
         <button type="button" class="peek-tab" data-peek-tab="params" role="tab">Thông số <span class="tab-count" id="peekParamCount"></span></button>
       </div>
       <div id="peekNoteMount" style="display:flex;flex-direction:column;flex:1;min-height:0;"></div>
+      <div id="peekHighlightsMount" class="hidden"></div>
       <div id="peekParamsMount" class="hidden"></div>
     `;
 

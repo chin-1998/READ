@@ -1,10 +1,12 @@
-/* Research Hub PWA Service Worker (v6.7)
+/* Research Hub PWA Service Worker (v6.7.1)
  * Lưu bộ nhớ đệm vỏ ứng dụng để mở tức thì; luôn bỏ qua cache với Google API & Crossref.
+ * v6.7.1: nạp tệp cùng nguồn với cache: 'no-cache' kết hợp ?v=6.7.1 chống ghép lệch phiên bản trên GitHub Pages.
  */
 // Mọi cache của Research Hub đều mang tiền tố này. Các app khác cùng origin (vd. <tên>.github.io)
 // có cache riêng — Research Hub không được đụng vào.
 const CACHE_PREFIX = 'research-hub-shell-';
-const CACHE_NAME = CACHE_PREFIX + 'v6.7';
+const CACHE_NAME = CACHE_PREFIX + 'v6.7.1';
+const SHELL_VER = '6.7.1';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -12,24 +14,31 @@ const SHELL_ASSETS = [
   './icon.svg',
   './icon-192.png',
   './icon-512.png',
-  './css/fonts.css',
-  './css/style.css',
-  './js/utils.js',
-  './js/storage.js',
-  './js/note-editor.js',
-  './js/library-ui.js',
-  './js/matrix.js',
-  './js/pdf-reader.js',
-  './js/app.js',
-  './js/app-matrix.js',
-  './js/app-batch.js',
-  './js/app-reader.js'
+  './css/fonts.css?v=' + SHELL_VER,
+  './css/style.css?v=' + SHELL_VER,
+  './js/utils.js?v=' + SHELL_VER,
+  './js/storage.js?v=' + SHELL_VER,
+  './js/note-editor.js?v=' + SHELL_VER,
+  './js/library-ui.js?v=' + SHELL_VER,
+  './js/matrix.js?v=' + SHELL_VER,
+  './js/pdf-reader.js?v=' + SHELL_VER,
+  './js/app.js?v=' + SHELL_VER,
+  './js/app-matrix.js?v=' + SHELL_VER,
+  './js/app-batch.js?v=' + SHELL_VER,
+  './js/app-reader.js?v=' + SHELL_VER
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(SHELL_ASSETS))
+      .then((cache) => Promise.all(
+        SHELL_ASSETS.map((url) =>
+          fetch(new Request(url, { cache: 'no-cache' })).then((res) => {
+            if (!res || !res.ok) throw new Error('SW install fetch failed: ' + url);
+            return cache.put(url, res);
+          })
+        )
+      ))
       .then(() => self.skipWaiting())
       .catch(() => self.skipWaiting())
   );
@@ -52,9 +61,12 @@ self.addEventListener('fetch', (event) => {
   // Tuyệt đối không chặn hoặc lưu cache các yêu cầu API bên ngoài (Google OAuth, Google Drive, Crossref, Open Library)
   if (url.origin !== self.location.origin) return;
 
-  // Network-first cho cùng nguồn: luôn ưu tiên bản mới nhất khi có mạng, mất mạng thì dùng bản cache
+  // PDF.js được khóa SHA-256 nên cho phép tái sử dụng bộ nhớ đệm chuẩn; các tệp vỏ dùng no-cache để luôn lấy bản mới nhất khi có mạng
+  const isImmutableVendor = /\/pdf(?:\.worker)?\.min\.js$/i.test(url.pathname);
+  const netFetch = isImmutableVendor ? fetch(req) : fetch(req, { cache: 'no-cache' });
+
   event.respondWith(
-    fetch(req)
+    netFetch
       .then((res) => {
         if (res && res.status === 200 && res.type === 'basic') {
           const clone = res.clone();
@@ -62,6 +74,6 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(req).then((hit) => hit || caches.match('./index.html')))
+      .catch(() => caches.match(req).then((hit) => hit || (req.mode === 'navigate' ? caches.match('./index.html') : undefined)))
   );
 });
