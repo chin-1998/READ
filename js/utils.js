@@ -681,7 +681,7 @@ const AppUtils = {
             let shortLbl = customLbl ? customLbl.trim() : targetId;
             try {
               if (typeof App !== 'undefined' && App.state && Array.isArray(App.state.papers)) {
-                const found = App.state.papers.find(x => x.id === targetId);
+                const found = App.getPaperById ? App.getPaperById(targetId) : App.state.papers.find(x => x.id === targetId);
                 if (found) {
                   titleAttr = found.title || targetId;
                   if (!customLbl) {

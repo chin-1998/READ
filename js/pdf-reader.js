@@ -6,9 +6,8 @@
 const PdfJsReader = {
   LIB_SRC: 'pdf.min.js',
   WORKER_SRC: 'pdf.worker.min.js',
-  PREF_KEY: 'rh_pdf_engine',
   MAX_CANVAS_PX: 8000000,
-  KEEP_MARGIN_PX: 1600,
+  KEEP_MARGIN_PX: 1000,
   HL_COLORS: {
     yellow: { label: 'Vàng',     css: 'rgba(250, 204, 21, 0.44)', swatch: '#facc15' },
     green:  { label: 'Xanh lá',  css: 'rgba(52, 211, 153, 0.42)', swatch: '#34d399' },
@@ -36,20 +35,6 @@ const PdfJsReader = {
   ro: null,
   _lastWidth: 0,
   _relayoutTimer: null,
-
-  isTouchMobile: function () {
-    const ua = navigator.userAgent || '';
-    return /iPad|iPhone|iPod|Android/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  },
-
-  // 'pdfjs' | 'native' — mặc định PDF.js trên iPad/điện thoại và trên HTTPS (GitHub Pages); localhost PC giữ native cho kiểm thử
-  engine: function () {
-    let pref = '';
-    try { pref = localStorage.getItem(this.PREF_KEY) || ''; } catch {}
-    if (pref === 'pdfjs' || pref === 'native') return pref;
-    const isHttps = typeof location !== 'undefined' && location.protocol === 'https:';
-    return (this.isTouchMobile() || isHttps) ? 'pdfjs' : 'native';
-  },
 
   isActive: function () {
     return Boolean(this.scroller);
@@ -649,11 +634,13 @@ const PdfJsReader = {
     try { c.width = 0; c.height = 0; c.remove(); } catch {}
   },
 
-  // Giải phóng bộ nhớ trang ra khỏi vùng nhìn — Safari iPad giới hạn tổng bộ nhớ canvas
+  // Giải phóng toàn bộ canvas, TextLayer, textContent và tài nguyên trang ra khỏi vùng nhìn — tránh vượt trần RAM Safari iPadOS
   _release: function (p) {
     if (p.task) { try { p.task.cancel(); } catch {} p.task = null; }
     if (p.canvas) { this._freeCanvas(p.canvas); p.canvas = null; }
     this._dropTextLayer(p);
+    p.textContent = null;
+    if (p.page) { try { p.page.cleanup(); } catch {} p.page = null; }
     p.hlLayerDiv = null;
     p.renderedScale = 0;
     p.el.classList.remove('rendered', 'failed');

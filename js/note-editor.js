@@ -124,9 +124,9 @@ const NoteEditor = {
         </div>
 
         <div id="noteConflictBar" class="note-conflict-bar hidden">
-          <span id="noteConflictText">File ghi chú trên đĩa đã bị sửa từ máy khác hoặc trình soạn thảo ngoài.</span>
+          <span id="noteConflictText">Tệp ghi chú trên Google Drive đã được cập nhật từ thiết bị khác.</span>
           <div class="note-conflict-actions">
-            <button type="button" id="btnNoteReloadDisk" class="btn btn-outline btn-sm">Tải bản trên đĩa</button>
+            <button type="button" id="btnNoteReloadDisk" class="btn btn-outline btn-sm">Tải bản trên Drive</button>
             <button type="button" id="btnNoteForceOverwrite" class="btn btn-danger btn-sm">Ghi đè bằng bản này</button>
           </div>
         </div>
@@ -137,7 +137,7 @@ const NoteEditor = {
           <button type="button" class="nt-btn" data-md="list" title="Danh sách gạch đầu dòng">Danh sách</button>
           <button type="button" class="nt-btn" data-md="quote" title="Trích nguyên văn kèm số trang">Trích</button>
           <button type="button" class="nt-btn" data-md="table" title="Chèn bảng thông số">Bảng</button>
-          <button type="button" id="btnNoteAddFigure" class="nt-btn" title="Chèn ảnh đồ thị vào figures/ (hoặc dán Ctrl+V trực tiếp)">Ảnh</button>
+          <button type="button" id="btnNoteAddFigure" class="nt-btn" title="Chèn ảnh đồ thị hoặc ảnh chụp màn hình vào figures/">Ảnh</button>
           <input type="file" id="inpNoteFigureFile" accept=".png,.jpg,.jpeg,.webp" class="hidden" />
           <button type="button" id="btnNoteInsertLink" class="nt-btn" title="Tìm và chèn liên kết chéo [[mã_bài]] tới bài báo khác trong kho">+ Liên kết bài</button>
           <span class="nt-sep"></span>
@@ -239,7 +239,7 @@ const NoteEditor = {
       this.diskNoteHash = await AppUtils.sha256Short(res.text);
       this.isDirty = false;
       document.getElementById('noteConflictBar').classList.add('hidden');
-      this.setStatus('Đã nạp bản trên đĩa', '');
+      this.setStatus('Đã nạp bản trên Drive', '');
       if (this.isPreview) document.getElementById('notePreview').innerHTML = AppUtils.renderMarkdownSafe(ta.value);
       App.showToast('Đã nạp lại nội dung ghi chú mới nhất từ Google Drive.', 'success');
     });
@@ -272,7 +272,9 @@ const NoteEditor = {
       const matches = all.filter(p => {
         if (!p || p.id === curId) return false;
         if (!q) return true;
-        const hay = `${p.id} ${p.title || ''} ${(p.authors || []).join(' ')} ${p.year || ''} ${(p.tags || []).join(' ')}`.toLowerCase();
+        const hay = (p._runtime && typeof p._runtime._searchHay === 'string')
+          ? p._runtime._searchHay
+          : `${p.id} ${p.title || ''} ${(p.authors || []).join(' ')} ${p.year || ''} ${(p.tags || []).join(' ')}`.toLowerCase();
         return hay.includes(q);
       }).slice(0, 8);
 

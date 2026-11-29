@@ -1,12 +1,12 @@
-/* Research Hub PWA Service Worker (v6.7.1)
+/* Research Hub PWA Service Worker (v6.7.2)
  * Lưu bộ nhớ đệm vỏ ứng dụng để mở tức thì; luôn bỏ qua cache với Google API & Crossref.
- * v6.7.1: nạp tệp cùng nguồn với cache: 'no-cache' kết hợp ?v=6.7.1 chống ghép lệch phiên bản trên GitHub Pages.
+ * v6.7.2: bản thuần iPad, nạp tệp cùng nguồn với cache: 'no-cache' kết hợp ?v=6.7.2 chống ghép lệch phiên bản.
  */
 // Mọi cache của Research Hub đều mang tiền tố này. Các app khác cùng origin (vd. <tên>.github.io)
 // có cache riêng — Research Hub không được đụng vào.
 const CACHE_PREFIX = 'research-hub-shell-';
-const CACHE_NAME = CACHE_PREFIX + 'v6.7.1';
-const SHELL_VER = '6.7.1';
+const CACHE_NAME = CACHE_PREFIX + 'v6.7.2';
+const SHELL_VER = '6.7.2';
 const SHELL_ASSETS = [
   './',
   './index.html',

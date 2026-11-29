@@ -450,6 +450,7 @@ Object.assign(App, {
 
     if (createdLogEntries.length > 0) {
       await DriveStorage.appendSyncLogBatch(createdLogEntries);
+      if (this._rebuildPaperIndex) this._rebuildPaperIndex();
       this.scheduleSnapshotRefresh();
     }
 

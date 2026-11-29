@@ -57,26 +57,20 @@ const LibraryUI = {
     ul.innerHTML = html;
     seedBox.classList.toggle('hidden', folders.length > 0);
 
-    ul.querySelectorAll('.filter-item').forEach(el => {
-      el.addEventListener('click', (e) => {
-        if (e.target.closest('button')) return;
-        callbacks.onSelectFolder(el.dataset.folder);
+    this._folderCallbacks = callbacks;
+    if (!ul._rhDelegated) {
+      ul._rhDelegated = true;
+      ul.addEventListener('click', (e) => {
+        const cb = this._folderCallbacks;
+        if (!cb) return;
+        const editBtn = e.target.closest('[data-edit-folder]');
+        if (editBtn) { e.stopPropagation(); cb.onEditFolder(editBtn.dataset.editFolder); return; }
+        const delBtn = e.target.closest('[data-del-folder]');
+        if (delBtn) { e.stopPropagation(); cb.onDeleteFolder(delBtn.dataset.delFolder); return; }
+        const row = e.target.closest('.filter-item');
+        if (row) cb.onSelectFolder(row.dataset.folder);
       });
-    });
-
-    ul.querySelectorAll('[data-edit-folder]').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        callbacks.onEditFolder(btn.dataset.editFolder);
-      });
-    });
-
-    ul.querySelectorAll('[data-del-folder]').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        callbacks.onDeleteFolder(btn.dataset.delFolder);
-      });
-    });
+    }
   },
 
   renderDocTypeFilters: function (scopedPapers, activeDocType, onSelect) {
@@ -105,9 +99,14 @@ const LibraryUI = {
       </li>
     `).join('');
 
-    ul.querySelectorAll('.filter-item').forEach(el => {
-      el.addEventListener('click', () => onSelect(el.dataset.doctype));
-    });
+    this._docTypeSelectCb = onSelect;
+    if (!ul._rhDelegated) {
+      ul._rhDelegated = true;
+      ul.addEventListener('click', (e) => {
+        const row = e.target.closest('.filter-item');
+        if (row && this._docTypeSelectCb) this._docTypeSelectCb(row.dataset.doctype);
+      });
+    }
   },
 
   renderStatusFilters: function (scopedPapers, activeStatus, onSelect) {
@@ -132,9 +131,14 @@ const LibraryUI = {
       </li>
     `).join('');
 
-    ul.querySelectorAll('.filter-item').forEach(el => {
-      el.addEventListener('click', () => onSelect(el.dataset.status));
-    });
+    this._statusSelectCb = onSelect;
+    if (!ul._rhDelegated) {
+      ul._rhDelegated = true;
+      ul.addEventListener('click', (e) => {
+        const row = e.target.closest('.filter-item');
+        if (row && this._statusSelectCb) this._statusSelectCb(row.dataset.status);
+      });
+    }
   },
 
   renderTagFilters: function (scopedPapers, activeTag, onSelect) {
@@ -157,22 +161,149 @@ const LibraryUI = {
       <span class="tag-pill ${activeTag === tag ? 'active' : ''}" data-tag="${AppUtils.escapeHtml(tag)}" tabindex="0" role="button" aria-pressed="${activeTag === tag}">${AppUtils.escapeHtml(tag)}<span class="tag-count">${count}</span></span>
     `).join('');
 
-    container.querySelectorAll('.tag-pill').forEach(el => {
-      el.addEventListener('click', () => {
-        const clicked = el.dataset.tag;
-        onSelect(activeTag === clicked ? null : clicked);
+    this._activeTagState = activeTag;
+    this._tagSelectCb = onSelect;
+    if (!container._rhDelegated) {
+      container._rhDelegated = true;
+      container.addEventListener('click', (e) => {
+        const pill = e.target.closest('.tag-pill');
+        if (pill && this._tagSelectCb) {
+          const clicked = pill.dataset.tag;
+          this._tagSelectCb(this._activeTagState === clicked ? null : clicked);
+        }
       });
-    });
+    }
+  },
+
+  TABLE_PAGE_SIZE: 100,
+  _tableState: null,
+  _tableIO: null,
+
+  _renderPaperRowHtml: function (p, selectedId, foldersMap, checkedIds) {
+    const st = AppUtils.STATUS_MAP[p.status] || AppUtils.STATUS_MAP.unread;
+    const authorText = (p.authors && p.authors.length > 0)
+      ? (p.authors.length > 2 ? `${p.authors[0]} et al.` : p.authors.join(', '))
+      : 'Chưa rõ tác giả';
+
+    const folderBadges = (p.folders || [])
+      .map(fid => foldersMap.get(fid))
+      .filter(Boolean)
+      .map(f => `<span class="folder-badge"><span class="folder-dot" style="background:${AppUtils.escapeHtml(f.color)};width:8px;height:8px;"></span>${AppUtils.escapeHtml(f.name)}</span>`)
+      .join('');
+
+    const tags = p.tags || [];
+    const shownTags = tags.slice(0, 3).map(t => `<span class="tag-mini">${AppUtils.escapeHtml(t)}</span>`).join('');
+    const extraTag = tags.length > 3 ? `<span class="tag-mini">+${tags.length - 3}</span>` : '';
+
+    const hasPdf = p._runtime && p._runtime.hasPdf;
+    const hasNote = p._runtime && p._runtime.hasNote;
+    const isChecked = checkedIds.has(p.id);
+    const pid = AppUtils.escapeHtml(p.id);
+
+    const stepIdx = Math.max(0, AppUtils.STATUS_ORDER.indexOf(p.status));
+    const pips = [1, 2, 3].map(n => `<i class="${n <= stepIdx ? 'on' : ''}"></i>`).join('');
+
+    const dtKey = AppUtils.getDocType(p);
+    const dtInfo = AppUtils.DOC_TYPES[dtKey];
+    const dtBadge = dtKey !== 'article'
+      ? `<span class="doc-type-badge dt-${dtKey}">${AppUtils.escapeHtml(dtInfo.short)}</span>`
+      : '';
+    const venueStr = AppUtils.getSubtitleVenue(p);
+    const pubText = venueStr
+      ? `${AppUtils.escapeHtml(authorText)}, <em>${AppUtils.escapeHtml(venueStr)}</em> (${p.year || '—'})`
+      : `${AppUtils.escapeHtml(authorText)} (${p.year || '—'})`;
+    const assetLbl = AppUtils.getAssetBadgeLabel(p);
+    const openLbl = AppUtils.getOpenAssetLabel(p);
+
+    return `
+      <tr class="paper-row ${selectedId === p.id ? 'selected' : ''}" data-id="${pid}" tabindex="0" aria-selected="${selectedId === p.id}">
+        <td class="col-check">
+          <input type="checkbox" class="row-checkbox" data-id="${pid}" aria-label="Chọn mục này" ${isChecked ? 'checked' : ''} />
+        </td>
+        <td class="col-status">
+          <button class="status-btn" data-action="cycle-status" data-id="${pid}"
+            title="${st.label} — bấm để chuyển bước tiếp theo" aria-label="Tiến trình đọc: ${st.label}. Bấm để chuyển bước tiếp theo">
+            <span class="progress-pips" style="color:${st.color}">${pips}</span>
+          </button>
+        </td>
+        <td class="col-paper">
+          <div class="paper-title">${dtBadge}${AppUtils.escapeHtml(p.title)}</div>
+          <div class="paper-sub">
+            <span class="pub">${pubText}</span>
+            ${folderBadges}
+            <span class="mono-id">${pid}</span>
+          </div>
+        </td>
+        <td class="col-tags">${shownTags}${extraTag}</td>
+        <td class="col-assets">
+          <span class="asset-badge ${hasPdf ? 'ok' : 'missing'}" title="${hasPdf ? 'Có tệp ' + assetLbl : 'Chưa gắn tệp'}">${AppUtils.escapeHtml(assetLbl)}</span>
+          <span class="asset-badge ${hasNote ? 'ok' : 'missing'}" title="${hasNote ? 'Có ghi chú Markdown' : 'Chưa có ghi chú'}">MD</span>
+        </td>
+        <td class="col-actions">
+          <div class="row-actions">
+            <button class="btn-icon" data-action="edit-paper" data-id="${pid}" title="Sửa metadata / quét lại tệp" aria-label="Sửa metadata">${AppUtils.icon('edit')}</button>
+            <button class="btn-icon" data-action="open-pdf" data-id="${pid}" title="${openLbl}" aria-label="${openLbl}" ${hasPdf ? '' : 'disabled'}>${AppUtils.icon(dtInfo.icon)}</button>
+            <button class="btn-icon" data-action="copy-cite" data-id="${pid}" title="Chép trích dẫn" aria-label="Chép trích dẫn">${AppUtils.icon('copy')}</button>
+            <button class="btn-icon danger" data-action="delete-paper" data-id="${pid}" title="Xóa bài báo" aria-label="Xóa bài báo">${AppUtils.icon('trash')}</button>
+          </div>
+        </td>
+      </tr>
+    `;
+  },
+
+  _disconnectTableIO: function () {
+    if (this._tableIO) {
+      try { this._tableIO.disconnect(); } catch {}
+      this._tableIO = null;
+    }
+  },
+
+  appendMoreTableRows: function () {
+    const st = this._tableState;
+    const tbody = document.getElementById('paperTableBody');
+    if (!st || !tbody || st.rendered >= st.papers.length) return;
+    const oldMore = tbody.querySelector('.table-load-more-row');
+    if (oldMore) oldMore.remove();
+
+    const nextEnd = Math.min(st.papers.length, st.rendered + this.TABLE_PAGE_SIZE);
+    const chunkHtml = st.papers
+      .slice(st.rendered, nextEnd)
+      .map(p => this._renderPaperRowHtml(p, st.selectedId, st.foldersMap, st.checkedIds))
+      .join('');
+    tbody.insertAdjacentHTML('beforeend', chunkHtml);
+    st.rendered = nextEnd;
+
+    this._disconnectTableIO();
+    if (st.rendered < st.papers.length) {
+      const rem = st.papers.length - st.rendered;
+      tbody.insertAdjacentHTML('beforeend', `
+        <tr class="table-load-more-row">
+          <td colspan="6">
+            <button type="button" class="btn btn-outline btn-table-more" data-action="load-more">Hiển thị thêm (còn ${rem} tài liệu)</button>
+          </td>
+        </tr>
+      `);
+      const moreRow = tbody.querySelector('.table-load-more-row');
+      const wrapper = tbody.closest('.table-wrapper');
+      if (moreRow && wrapper && typeof IntersectionObserver === 'function') {
+        this._tableIO = new IntersectionObserver((entries) => {
+          if (entries.some(e => e.isIntersecting)) this.appendMoreTableRows();
+        }, { root: wrapper, rootMargin: '240px 0px' });
+        this._tableIO.observe(moreRow);
+      }
+    }
   },
 
   renderPaperTable: function (filteredPapers, totalScopedCount, selectedId, foldersMap, checkedIds, callbacks) {
     const tbody = document.getElementById('paperTableBody');
     const emptyEl = document.getElementById('emptyState');
+    this._disconnectTableIO();
 
     document.getElementById('visibleCount').textContent = filteredPapers.length;
     document.getElementById('totalCount').textContent = totalScopedCount;
 
     if (filteredPapers.length === 0) {
+      this._tableState = null;
       tbody.innerHTML = '';
       emptyEl.classList.remove('hidden');
       document.getElementById('checkAll').checked = false;
@@ -187,78 +318,16 @@ const LibraryUI = {
     checkAllEl.checked = visibleChecked > 0 && visibleChecked === filteredPapers.length;
     checkAllEl.indeterminate = visibleChecked > 0 && visibleChecked < filteredPapers.length;
 
-    tbody.innerHTML = filteredPapers.map(p => {
-      const st = AppUtils.STATUS_MAP[p.status] || AppUtils.STATUS_MAP.unread;
-      const authorText = (p.authors && p.authors.length > 0)
-        ? (p.authors.length > 2 ? `${p.authors[0]} et al.` : p.authors.join(', '))
-        : 'Chưa rõ tác giả';
-
-      const folderBadges = (p.folders || [])
-        .map(fid => foldersMap.get(fid))
-        .filter(Boolean)
-        .map(f => `<span class="folder-badge"><span class="folder-dot" style="background:${AppUtils.escapeHtml(f.color)};width:8px;height:8px;"></span>${AppUtils.escapeHtml(f.name)}</span>`)
-        .join('');
-
-      const tags = p.tags || [];
-      const shownTags = tags.slice(0, 3).map(t => `<span class="tag-mini">${AppUtils.escapeHtml(t)}</span>`).join('');
-      const extraTag = tags.length > 3 ? `<span class="tag-mini">+${tags.length - 3}</span>` : '';
-
-      const hasPdf = p._runtime && p._runtime.hasPdf;
-      const hasNote = p._runtime && p._runtime.hasNote;
-      const isChecked = checkedIds.has(p.id);
-      const pid = AppUtils.escapeHtml(p.id);
-
-      // Tiến trình đọc: 3 vạch = Đang đọc → Đã bóc tách → Đã trích dẫn (Chưa đọc = 0 vạch)
-      const stepIdx = Math.max(0, AppUtils.STATUS_ORDER.indexOf(p.status));
-      const pips = [1, 2, 3].map(n => `<i class="${n <= stepIdx ? 'on' : ''}"></i>`).join('');
-
-      const dtKey = AppUtils.getDocType(p);
-      const dtInfo = AppUtils.DOC_TYPES[dtKey];
-      const dtBadge = dtKey !== 'article'
-        ? `<span class="doc-type-badge dt-${dtKey}">${AppUtils.escapeHtml(dtInfo.short)}</span>`
-        : '';
-      const venueStr = AppUtils.getSubtitleVenue(p);
-      const pubText = venueStr
-        ? `${AppUtils.escapeHtml(authorText)}, <em>${AppUtils.escapeHtml(venueStr)}</em> (${p.year || '—'})`
-        : `${AppUtils.escapeHtml(authorText)} (${p.year || '—'})`;
-      const assetLbl = AppUtils.getAssetBadgeLabel(p);
-      const openLbl = AppUtils.getOpenAssetLabel(p);
-
-      return `
-        <tr class="paper-row ${selectedId === p.id ? 'selected' : ''}" data-id="${pid}" tabindex="0" aria-selected="${selectedId === p.id}">
-          <td class="col-check">
-            <input type="checkbox" class="row-checkbox" data-id="${pid}" aria-label="Chọn mục này" ${isChecked ? 'checked' : ''} />
-          </td>
-          <td class="col-status">
-            <button class="status-btn" data-action="cycle-status" data-id="${pid}"
-              title="${st.label} — bấm để chuyển bước tiếp theo" aria-label="Tiến trình đọc: ${st.label}. Bấm để chuyển bước tiếp theo">
-              <span class="progress-pips" style="color:${st.color}">${pips}</span>
-            </button>
-          </td>
-          <td class="col-paper">
-            <div class="paper-title">${dtBadge}${AppUtils.escapeHtml(p.title)}</div>
-            <div class="paper-sub">
-              <span class="pub">${pubText}</span>
-              ${folderBadges}
-              <span class="mono-id">${pid}</span>
-            </div>
-          </td>
-          <td class="col-tags">${shownTags}${extraTag}</td>
-          <td class="col-assets">
-            <span class="asset-badge ${hasPdf ? 'ok' : 'missing'}" title="${hasPdf ? 'Có tệp ' + assetLbl : 'Chưa gắn tệp'}">${AppUtils.escapeHtml(assetLbl)}</span>
-            <span class="asset-badge ${hasNote ? 'ok' : 'missing'}" title="${hasNote ? 'Có ghi chú Markdown' : 'Chưa có ghi chú'}">MD</span>
-          </td>
-          <td class="col-actions">
-            <div class="row-actions">
-              <button class="btn-icon" data-action="edit-paper" data-id="${pid}" title="Sửa metadata / quét lại tệp" aria-label="Sửa metadata">${AppUtils.icon('edit')}</button>
-              <button class="btn-icon" data-action="open-pdf" data-id="${pid}" title="${openLbl}" aria-label="${openLbl}" ${hasPdf ? '' : 'disabled'}>${AppUtils.icon(dtInfo.icon)}</button>
-              <button class="btn-icon" data-action="copy-cite" data-id="${pid}" title="Chép trích dẫn để dán vào Word" aria-label="Chép trích dẫn">${AppUtils.icon('copy')}</button>
-              <button class="btn-icon danger" data-action="delete-paper" data-id="${pid}" title="Xóa bài báo" aria-label="Xóa bài báo">${AppUtils.icon('trash')}</button>
-            </div>
-          </td>
-        </tr>
-      `;
-    }).join('');
+    // v6.7.2: Dựng theo từng đợt 100 dòng để giữ độ mượt tức thì trên iPad với kho 800+ bài
+    tbody.innerHTML = '';
+    this._tableState = {
+      papers: filteredPapers,
+      rendered: 0,
+      selectedId,
+      foldersMap,
+      checkedIds
+    };
+    this.appendMoreTableRows();
 
     // v6.7: Event Delegation — gắn listener đúng 1 lần trên tbody thay vì gắn lại cho từng dòng mỗi lần renderAll()
     this._tableCallbacks = callbacks;
@@ -269,6 +338,8 @@ const LibraryUI = {
         if (cb && this._tableCallbacks) this._tableCallbacks.onToggleCheck(cb.dataset.id, cb.checked);
       });
       tbody.addEventListener('click', (e) => {
+        const moreBtn = e.target.closest('[data-action="load-more"]');
+        if (moreBtn) { this.appendMoreTableRows(); return; }
         const cb = this._tableCallbacks;
         if (!cb) return;
         const actionBtn = e.target.closest('[data-action]');

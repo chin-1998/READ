@@ -49,8 +49,23 @@ const App = {
   },
 
   _metaQueue: Promise.resolve(),
+  _paperMap: new Map(),
 
-  deferredInstallPrompt: null,
+  _rebuildPaperIndex: function () {
+    const m = new Map();
+    for (const p of this.state.papers) {
+      if (p && p.id) m.set(p.id, p);
+    }
+    this._paperMap = m;
+  },
+
+  getPaperById: function (paperId) {
+    if (!paperId) return null;
+    const hit = this._paperMap.get(paperId);
+    if (hit) return hit;
+    return this.state.papers.find(p => p.id === paperId) || null;
+  },
+
   gdriveFoldersCache: [],
   pendingCloudWorkspace: null,
 
@@ -64,9 +79,6 @@ const App = {
     GDriveCloud.restoreSession();
     this.initPwa();
 
-    const localOk = DriveStorage.isLocalAllowed();
-    document.getElementById('btnPickFolder').classList.toggle('hidden', !localOk);
-    document.getElementById('btnAddNewWorkspace').classList.toggle('hidden', !localOk);
     await this.refreshSavedWorkspacesUI();
     this.bindEvents();
     this.bindReaderEvents();
@@ -81,7 +93,7 @@ const App = {
   },
 
   initPwa: function () {
-    // Đăng ký Service Worker để hoạt động như PWA cài đặt trên PC & iPad
+    // Đăng ký Service Worker cho PWA trên iPadOS Safari
     const canSw = 'serviceWorker' in navigator && (
       location.protocol === 'https:' ||
       location.hostname === 'localhost' ||
@@ -90,18 +102,6 @@ const App = {
     if (canSw) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
-
-    // Bắt sự kiện cài đặt PWA trên Chrome / Edge (PC & Android)
-    window.addEventListener('beforeinstallprompt', (e) => {
-      e.preventDefault();
-      this.deferredInstallPrompt = e;
-      document.getElementById('btnInstallPwa').classList.remove('hidden');
-    });
-    window.addEventListener('appinstalled', () => {
-      this.deferredInstallPrompt = null;
-      document.getElementById('btnInstallPwa').classList.add('hidden');
-      this.showToast('Đã cài đặt Research Hub thành ứng dụng trên thiết bị.', 'success');
-    });
 
     // Gợi ý cài đặt trên iPad/iOS Safari nếu chưa chạy ở chế độ App độc lập
     const ua = navigator.userAgent || '';
@@ -123,14 +123,13 @@ const App = {
     if (this.state.workspaces.length > 0) {
       welcomeWrap.classList.remove('hidden');
       welcomeList.innerHTML = this.state.workspaces.map(ws => {
-        const isCloud = ws.kind === 'gdrive';
         const hasCache = cachedKeys.has(ws.key);
-        const goText = (isCloud && navigator.onLine === false && hasCache) ? 'Xem đệm' : 'Mở';
+        const goText = (navigator.onLine === false && hasCache) ? 'Xem đệm' : 'Mở';
         return `
         <button type="button" class="welcome-ws" data-welcome-ws="${AppUtils.escapeHtml(ws.key)}">
-          ${AppUtils.icon(isCloud ? 'cloud' : 'folder')}
+          ${AppUtils.icon('cloud')}
           <span class="welcome-ws-name">${AppUtils.escapeHtml(ws.name)}</span>
-          <span class="ws-mode-pill ${isCloud ? '' : 'local'}">${isCloud ? 'Drive' : 'PC'}</span>
+          <span class="ws-mode-pill">Drive</span>
           ${hasCache ? '<span class="ws-cache-pill" title="Có bản đệm đọc ngoại tuyến trên thiết bị này">Đệm offline</span>' : ''}
           <span class="welcome-ws-date">${ws.lastOpened ? ws.lastOpened.slice(0, 10) : ''}</span>
           <span class="welcome-ws-go">${goText}</span>
@@ -144,8 +143,6 @@ const App = {
     } else {
       welcomeWrap.classList.add('hidden');
     }
-    document.getElementById('pickFolderLabel').textContent =
-      this.state.workspaces.length > 0 ? 'Chọn thư mục kho khác' : 'Chọn thư mục kho trên Google Drive';
 
     // 2. Dropdown trên Topbar
     const wsListEl = document.getElementById('workspaceList');
@@ -154,13 +151,12 @@ const App = {
     } else {
       wsListEl.innerHTML = this.state.workspaces.map(ws => {
         const isActive = DriveStorage.activeWorkspaceKey === ws.key;
-        const isCloud = ws.kind === 'gdrive';
         return `
           <div class="ws-item ${isActive ? 'active' : ''}" data-ws-key="${AppUtils.escapeHtml(ws.key)}">
             <div class="ws-item-main">
-              ${AppUtils.icon(isActive ? 'check' : (isCloud ? 'cloud' : 'folder'))}
+              ${AppUtils.icon(isActive ? 'check' : 'cloud')}
               <span class="ws-item-name" title="${AppUtils.escapeHtml(ws.name)}${ws.email ? ' (' + AppUtils.escapeHtml(ws.email) + ')' : ''}">${AppUtils.escapeHtml(ws.name)}</span>
-              <span class="ws-mode-pill ${isCloud ? '' : 'local'}">${isCloud ? 'Drive' : 'PC'}</span>
+              <span class="ws-mode-pill">Drive</span>
             </div>
             ${isActive ? '<span class="ws-item-meta">Đang mở</span>' : `<button type="button" class="ws-remove-btn" data-ws-remove="${AppUtils.escapeHtml(ws.key)}" title="Gỡ khỏi danh sách (dữ liệu trên Drive giữ nguyên)" aria-label="Gỡ ${AppUtils.escapeHtml(ws.name)} khỏi danh sách">${AppUtils.icon('x', 'ic-sm')}</button>`}
           </div>
@@ -232,12 +228,6 @@ const App = {
 
   bindEvents: function () {
     this.bindOfflineCacheControls();
-    // Kết nối / chuyển kho gốc
-    document.getElementById('btnPickFolder').addEventListener('click', () => this.connectNewWorkspace());
-    document.getElementById('btnAddNewWorkspace').addEventListener('click', () => {
-      document.getElementById('workspaceDropdown').classList.add('hidden');
-      this.connectNewWorkspace();
-    });
 
     const wsBtn = document.getElementById('btnWorkspaceSwitcher');
     const wsDrop = document.getElementById('workspaceDropdown');
@@ -256,13 +246,6 @@ const App = {
     document.getElementById('btnCloudSignOutDrop').addEventListener('click', async () => {
       wsDrop.classList.add('hidden');
       await this.handleGDriveSignOut();
-    });
-    document.getElementById('btnInstallPwa').addEventListener('click', async () => {
-      if (!this.deferredInstallPrompt) return;
-      this.deferredInstallPrompt.prompt();
-      try { await this.deferredInstallPrompt.userChoice; } catch {}
-      this.deferredInstallPrompt = null;
-      document.getElementById('btnInstallPwa').classList.add('hidden');
     });
     document.addEventListener('click', (e) => {
       if (!e.target.closest('.workspace-switcher')) {
@@ -298,7 +281,7 @@ const App = {
     });
 
     document.getElementById('btnDeviceName').addEventListener('click', () => {
-      const input = prompt('Đặt tên định danh cho máy tính này (không dấu, không khoảng trắng):', AppUtils.getDeviceId());
+      const input = prompt('Đặt tên định danh cho thiết bị này (không dấu, không khoảng trắng):', AppUtils.getDeviceId());
       if (input !== null) {
         document.getElementById('deviceLabel').textContent = AppUtils.setDeviceId(input);
         this.showToast('Đã cập nhật tên thiết bị.', 'success');
@@ -487,6 +470,7 @@ const App = {
       const saved = await DriveStorage.savePaperMeta(draft, null, false);
       const j = this.state.papers.findIndex(p => p.id === paperId);
       if (j !== -1) this.state.papers[j] = saved;
+      this._paperMap.set(paperId, saved);
       if (NoteEditor.currentPaper && NoteEditor.currentPaper.id === paperId) NoteEditor.currentPaper = saved;
       this.scheduleSnapshotRefresh();
       const revEl = document.getElementById('peekRevLabel');
@@ -669,17 +653,6 @@ const App = {
   },
 
   /* ---------- QUẢN LÝ KHO GỐC (WORKSPACE SWITCHER) ---------- */
-  connectNewWorkspace: async function () {
-    const ok = await NoteEditor.flushIfDirty();
-    if (!ok) return;
-    try {
-      const entry = await DriveStorage.connectNewDirectory();
-      await this._onWorkspaceConnected(entry);
-    } catch (err) {
-      if (err.name !== 'AbortError') this.showToast('Không thể kết nối thư mục: ' + err.message, 'error');
-    }
-  },
-
   switchWorkspaceByKey: async function (wsKey) {
     const ok = await NoteEditor.flushIfDirty();
     if (!ok) return;
@@ -815,11 +788,12 @@ const App = {
     await NoteEditor.flushIfDirty();
     GDriveCloud.signOut();
     this.syncGDriveModalState();
-    if (DriveStorage.isCloudMode()) {
+    if (DriveStorage.activeWorkspaceKey) {
       DriveStorage.rootHandle = null;
       DriveStorage.activeWorkspaceKey = null;
-      DriveStorage.mode = 'local';
+      DriveStorage.mode = 'gdrive';
       this.state.papers = [];
+      this._rebuildPaperIndex();
       this.state.selectedPaperId = null;
       LibraryUI.renderQuickPeek(null);
       document.getElementById('workspaceLayout').classList.add('hidden');
@@ -970,6 +944,7 @@ const App = {
         } catch (e) { console.warn('Không ghi được bộ cột mặc định:', e); }
       }
       this.state.papers = papers;
+      this._rebuildPaperIndex();
       this.state.conflicts = conflicts;
 
       // Lưu bản đệm offline vào IndexedDB để iPad/PC vẫn xem được khi mất mạng
@@ -1166,15 +1141,27 @@ const App = {
       return;
     }
 
-    // Gỡ folderId khỏi metadata các bài đang gắn nhãn thư mục này
+    // Gỡ folderId khỏi metadata các bài đang gắn nhãn thư mục này (song song 6 luồng, gom 1 sync_log)
+    const affected = [];
     for (let i = 0; i < this.state.papers.length; i++) {
       const p = this.state.papers[i];
       if (Array.isArray(p.folders) && p.folders.includes(folderId)) {
-        const updated = { ...p, folders: p.folders.filter(id => id !== folderId) };
-        try {
-          this.state.papers[i] = await DriveStorage.savePaperMeta(updated, null, false);
-        } catch {}
+        affected.push({ idx: i, updated: { ...p, folders: p.folders.filter(id => id !== folderId) } });
       }
+    }
+    const logEntries = [];
+    for (let i = 0; i < affected.length; i += 6) {
+      await Promise.all(affected.slice(i, i + 6).map(async ({ idx, updated }) => {
+        try {
+          this.state.papers[idx] = await DriveStorage.savePaperMeta(updated, null, false, { skipSyncLog: true });
+          logEntries.push({ event: 'UPDATE_META', id: updated.id });
+        } catch {}
+      }));
+    }
+    if (logEntries.length > 0) {
+      await DriveStorage.appendSyncLogBatch(logEntries);
+      this._rebuildPaperIndex();
+      this.scheduleSnapshotRefresh();
     }
 
     if (this.state.filters.folder === folderId) this.state.filters.folder = 'all';
@@ -1210,7 +1197,7 @@ const App = {
     }
     await NoteEditor.flushIfDirty();
 
-    let changed = 0;
+    const jobs = [];
     for (const pid of Array.from(this.state.checkedIds)) {
       const idx = this.state.papers.findIndex(p => p.id === pid);
       if (idx === -1) continue;
@@ -1223,12 +1210,26 @@ const App = {
         if (!cur.includes(folderId)) continue;
         next = cur.filter(id => id !== folderId);
       }
-      try {
-        this.state.papers[idx] = await DriveStorage.savePaperMeta({ ...this.state.papers[idx], folders: next });
-        changed++;
-      } catch (err) {
-        this.showToast(err.message, 'error');
-      }
+      jobs.push({ idx, next, id: pid });
+    }
+
+    let changed = 0;
+    const logEntries = [];
+    for (let i = 0; i < jobs.length; i += 6) {
+      await Promise.all(jobs.slice(i, i + 6).map(async ({ idx, next, id }) => {
+        try {
+          this.state.papers[idx] = await DriveStorage.savePaperMeta({ ...this.state.papers[idx], folders: next }, null, false, { skipSyncLog: true });
+          logEntries.push({ event: 'UPDATE_META', id });
+          changed++;
+        } catch (err) {
+          this.showToast(err.message, 'error');
+        }
+      }));
+    }
+    if (logEntries.length > 0) {
+      await DriveStorage.appendSyncLogBatch(logEntries);
+      this._rebuildPaperIndex();
+      this.scheduleSnapshotRefresh();
     }
 
     this.state.checkedIds.clear();
@@ -1597,6 +1598,7 @@ const App = {
           if (idx === -1) throw new Error('Không tìm thấy tài liệu cần cập nhật.');
           const saved = await DriveStorage.savePaperMeta({ ...this.state.papers[idx], ...formPayload }, this.state.selectedPdfFile);
           this.state.papers[idx] = saved;
+          this._paperMap.set(saved.id, saved);
           this.scheduleSnapshotRefresh();
           this.renderAll();
           if (this.state.selectedPaperId === saved.id) await this.openQuickPeek(saved.id);
@@ -1605,6 +1607,7 @@ const App = {
         } else {
           const created = await DriveStorage.addNewPaper({ ...formPayload, pdfFile: this.state.selectedPdfFile });
           this.state.papers.unshift(created);
+          this._paperMap.set(created.id, created);
           this.scheduleSnapshotRefresh();
           this.renderAll();
           closeModal();
@@ -1707,7 +1710,7 @@ const App = {
 
     document.getElementById('btnConfirmDelete').addEventListener('click', async () => {
       const pid = this.state.deletingPaperId;
-      const paper = this.state.papers.find(p => p.id === pid);
+      const paper = this.getPaperById(pid);
       if (!paper) return close();
 
       const btn = document.getElementById('btnConfirmDelete');
@@ -1723,9 +1726,9 @@ const App = {
         const moveToTrash = chkSafe.checked;
         await DriveStorage.deletePaper(paper, moveToTrash);
         this.state.papers = this.state.papers.filter(p => p.id !== pid);
+        this._paperMap.delete(pid);
         this.state.checkedIds.delete(pid);
         this.scheduleSnapshotRefresh();
-        await DriveStorage._rebuildIndexCache(this.state.papers);
         this.renderAll();
         close();
         this.showToast(
@@ -1923,7 +1926,7 @@ const App = {
 
   editPaperById: function (paperId) {
     if (this.state.offlineReadOnly) { this.showToast('Đang xem bản đệm ngoại tuyến (chỉ đọc).', ''); return; }
-    const paper = this.state.papers.find(p => p.id === paperId);
+    const paper = this.getPaperById(paperId);
     if (paper) this.openPaperModal(paper);
   },
 
@@ -1932,7 +1935,7 @@ const App = {
       const flushed = await NoteEditor.flushIfDirty();
       if (!flushed) return;
     }
-    const paper = this.state.papers.find(p => p.id === paperId);
+    const paper = this.getPaperById(paperId);
     if (!paper) return;
 
     this.state.selectedPaperId = paperId;
@@ -2165,7 +2168,7 @@ const App = {
   jumpToPaperPage: async function (paperId, pageNum) {
     const n = Math.floor(Number(pageNum) || 0);
     if (n < 1) return;
-    const paper = this.state.papers.find(p => p.id === paperId);
+    const paper = this.getPaperById(paperId);
     if (!paper || !paper.pdf_file) {
       this.showToast('Tài liệu này chưa gắn tệp PDF.', '');
       return;
@@ -2180,20 +2183,7 @@ const App = {
       PdfJsReader.goToPage(n, true);
       return;
     }
-    // Nếu đang ở chế độ trình xem mặc định (iframe native) → chuyển sang PDF.js hoặc mở kèm #page=N
-    if (this.state.readerOpen && this.state.readerPaperId === paperId && this.state.readerBlobUrl) {
-      const iframe = document.querySelector('#readerStage iframe.reader-iframe');
-      if (iframe) {
-        this.setReaderMobilePane('doc');
-        iframe.src = `${this.state.readerBlobUrl}#page=${n}`;
-        return;
-      }
-    }
     await this.openPaperPdf(paperId, n);
-    if (this.state.readerOpen && !PdfJsReader.isActive() && this.state.readerBlobUrl) {
-      const iframe = document.querySelector('#readerStage iframe.reader-iframe');
-      if (iframe) iframe.src = `${this.state.readerBlobUrl}#page=${n}`;
-    }
   },
 
   showToast: function (msg, type) {

@@ -14,7 +14,7 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Crect x='3' y='2.5' width='12' height='2.6' rx='1' fill='%239b1c1c' opacity='.45'/%3E%3Crect x='2' y='6.6' width='14' height='2.6' rx='1' fill='%239b1c1c' opacity='.72'/%3E%3Crect x='1' y='10.7' width='16' height='4.8' rx='1.2' fill='%239b1c1c'/%3E%3C/svg%3E" />
-  <title>Research Hub — Quản lý tài liệu khoa học (PWA v6.7.1)</title>
+  <title>Research Hub — Quản lý tài liệu khoa học (PWA v6.7.2)</title>
   <script>
     /* Chọn nền sáng/tối trước khi vẽ trang (tránh nháy màu). Chưa chọn → theo hệ điều hành. */
     (function () {
@@ -31,8 +31,8 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="./css/fonts.css?v=6.7.1" />
-  <link rel="stylesheet" href="./css/style.css?v=6.7.1" />
+  <link rel="stylesheet" href="./css/fonts.css?v=6.7.2" />
+  <link rel="stylesheet" href="./css/style.css?v=6.7.2" />
 </head>
 <body>
   <!-- BỘ ICON SVG DÙNG CHUNG (thay emoji, hiển thị giống nhau trên mọi máy) -->
@@ -90,7 +90,7 @@
           <rect x="1" y="10.7" width="16" height="4.8" rx="1.2" fill="var(--accent-ink)"/>
         </svg>
         <strong>Research Hub</strong>
-        <span class="badge-phase">v6.7.1</span>
+        <span class="badge-phase">v6.7.2</span>
       </div>
 
       <!-- NÚT CHUYỂN KHO GỐC -->
@@ -104,9 +104,6 @@
           <div class="ws-drop-header">Kho Google Drive gần đây</div>
           <div id="workspaceList" class="ws-drop-list"></div>
           <div class="ws-drop-footer">
-            <button id="btnAddNewWorkspace" class="btn btn-outline btn-sm hidden">
-              <svg class="ic"><use href="#i-folder"/></svg> Mở thư mục trên máy…
-            </button>
             <button id="btnOpenCloudModalFromDrop" class="btn btn-outline btn-sm">
               <svg class="ic"><use href="#i-cloud"/></svg> Kết nối Google Drive (Cloud)…
             </button>
@@ -115,7 +112,7 @@
             </button>
           </div>
           <div class="ws-drop-cache">
-            <label class="ws-cache-toggle"><input type="checkbox" id="chkOfflineCache" /> Lưu bản đệm để xem khi mất mạng (chỉ trên thiết bị này)</label>
+            <label class="ws-cache-toggle"><input type="checkbox" id="chkOfflineCache" /> Lưu bản đệm kho &amp; PDF gần đây để xem khi mất mạng</label>
             <label class="ws-cache-toggle"><input type="checkbox" id="chkAutoExternalLookup" /> Tự tra Crossref / Open Library khi quét tệp hoặc dán DOI</label>
             <button type="button" id="btnClearOfflineCache" class="btn btn-ghost btn-sm">Xóa bộ đệm trên máy này</button>
           </div>
@@ -134,16 +131,11 @@
           aria-label="Tìm bài báo"
           disabled
         />
-        <kbd title="Nhấn / để tìm nhanh">/</kbd>
       </div>
     </div>
 
     <div class="topbar-right">
       <span id="syncStatusPill" class="sync-pill hidden" role="status" aria-live="polite"></span>
-      <button id="btnInstallPwa" class="btn btn-outline btn-sm hidden" title="Cài Research Hub thành ứng dụng riêng trên thiết bị này">
-        <svg class="ic"><use href="#i-download"/></svg>
-        <span class="btn-label-wide">Cài App</span>
-      </button>
       <button id="btnDeviceName" class="btn btn-ghost" title="Đổi tên thiết bị ghi trong nhật ký đồng bộ">
         <svg class="ic"><use href="#i-device"/></svg>
         <span id="deviceLabel">iPad</span>
@@ -186,8 +178,6 @@
         Kho của ai người đó giữ — ứng dụng đọc/ghi trực tiếp giữa trình duyệt trên <strong>iPad</strong> và <strong>Google Drive cá nhân</strong> của bạn, không qua máy chủ trung gian.
       </p>
 
-      <div id="browserWarning" class="welcome-note-muted hidden"></div>
-
       <div id="iosInstallHint" class="ios-install-hint hidden">
         <strong>Cài thành App trên iPad:</strong> Bấm nút <strong>Chia sẻ</strong> (ô vuông mũi tên lên) trên thanh Safari → chọn <strong>Thêm vào Màn hình chính (Add to Home Screen)</strong>.
       </div>
@@ -201,10 +191,6 @@
         <button id="btnConnectGDrive" class="btn btn-primary">
           <svg class="ic"><use href="#i-cloud"/></svg>
           <span>Kết nối Google Drive riêng</span>
-        </button>
-        <button id="btnPickFolder" class="btn btn-outline hidden">
-          <svg class="ic"><use href="#i-folder"/></svg>
-          <span id="pickFolderLabel">Chọn thư mục cục bộ</span>
         </button>
       </div>
 
@@ -384,9 +370,6 @@
       </div>
       <div id="pdfSelPopup" class="pdf-sel-popup hidden" role="toolbar" aria-label="Công cụ đánh dấu PDF"></div>
       <div id="readerStage" class="reader-stage"></div>
-      <div id="readerIpadBar" class="reader-ipad-bar hidden">
-        <span>Trên Safari iPad, nếu cần cuộn nhiều trang hoặc ghi chú bằng Apple Pencil, bấm <strong>Drive</strong> hoặc <strong>Tab mới</strong>.</span>
-      </div>
     </section>
     <div id="readerSplitter" class="reader-splitter hidden" role="separator" aria-orientation="vertical" aria-label="Kéo để thay đổi độ rộng khung đọc và ghi chú" title="Kéo để đổi tỉ lệ (nháy đúp để đặt lại)"></div>
 
@@ -843,15 +826,15 @@
   <!-- THÔNG BÁO NỔI -->
   <div id="toastContainer" class="toast-container" role="status" aria-live="polite"></div>
 
-  <script src="./js/utils.js?v=6.7.1"></script>
-  <script src="./js/storage.js?v=6.7.1"></script>
-  <script src="./js/note-editor.js?v=6.7.1"></script>
-  <script src="./js/library-ui.js?v=6.7.1"></script>
-  <script src="./js/matrix.js?v=6.7.1"></script>
-  <script src="./js/pdf-reader.js?v=6.7.1"></script>
-  <script src="./js/app.js?v=6.7.1"></script>
-  <script src="./js/app-matrix.js?v=6.7.1"></script>
-  <script src="./js/app-batch.js?v=6.7.1"></script>
-  <script src="./js/app-reader.js?v=6.7.1"></script>
+  <script src="./js/utils.js?v=6.7.2"></script>
+  <script src="./js/storage.js?v=6.7.2"></script>
+  <script src="./js/note-editor.js?v=6.7.2"></script>
+  <script src="./js/library-ui.js?v=6.7.2"></script>
+  <script src="./js/matrix.js?v=6.7.2"></script>
+  <script src="./js/pdf-reader.js?v=6.7.2"></script>
+  <script src="./js/app.js?v=6.7.2"></script>
+  <script src="./js/app-matrix.js?v=6.7.2"></script>
+  <script src="./js/app-batch.js?v=6.7.2"></script>
+  <script src="./js/app-reader.js?v=6.7.2"></script>
 </body>
 </html>

@@ -94,7 +94,7 @@ Object.assign(App, {
     if (td.classList.contains('editing')) return;
     const paperId = td.dataset.id;
     const key = td.dataset.key;
-    const paper = this.state.papers.find(p => p.id === paperId);
+    const paper = this.getPaperById ? this.getPaperById(paperId) : this.state.papers.find(p => p.id === paperId);
     if (!paper) return;
     const entry = (paper.params || {})[key];
     const col = ParamSchema.allColumnsByKey(this.state.config).get(key) || {};

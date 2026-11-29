@@ -74,9 +74,6 @@ Object.assign(App, {
       e.preventDefault();
       splitter.setPointerCapture(e.pointerId);
       splitter.classList.add('dragging');
-      // Chặn iframe cướp sự kiện chuột khi đang kéo thanh chia
-      const iframe = document.querySelector('#readerStage iframe');
-      if (iframe) iframe.style.pointerEvents = 'none';
 
       const onMove = (ev) => {
         const rect = layout.getBoundingClientRect();
@@ -88,7 +85,6 @@ Object.assign(App, {
       };
       const onUp = () => {
         splitter.classList.remove('dragging');
-        if (iframe) iframe.style.pointerEvents = '';
         splitter.removeEventListener('pointermove', onMove);
         splitter.removeEventListener('pointerup', onUp);
         splitter.removeEventListener('pointercancel', onUp);
@@ -190,14 +186,21 @@ Object.assign(App, {
   },
 
   openPaperPdf: async function (paperId, targetPage) {
-    const paper = this.state.papers.find(p => p.id === paperId);
+    const paper = this.getPaperById ? this.getPaperById(paperId) : this.state.papers.find(p => p.id === paperId);
     if (!paper || !paper.pdf_file) return;
-    if (this.state.offlineReadOnly) {
-      this.showToast('Đang ngoại tuyến — tệp PDF/ảnh chưa tải được khi mất mạng. Bạn vẫn đọc được ghi chú và thông số.', '');
-      return;
-    }
 
     const ext = AppUtils.getFileExt(paper.pdf_file);
+    let offlinePdfFile = null;
+    if (this.state.offlineReadOnly) {
+      if (ext === 'pdf' && DriveStorage.getCachedPdfFile) {
+        offlinePdfFile = await DriveStorage.getCachedPdfFile(paper);
+      }
+      if (!offlinePdfFile) {
+        this.showToast('Đang ngoại tuyến — tệp PDF/ảnh này chưa có trong bộ đệm gần đây. Bạn vẫn đọc được ghi chú và thông số.', '');
+        return;
+      }
+    }
+
     const canInline = ['pdf', 'png', 'jpg', 'jpeg', 'webp'].includes(ext);
     if (!canInline) {
       await this.openPaperPdfExternal(paperId);
@@ -229,33 +232,31 @@ Object.assign(App, {
     titleEl.textContent = paper.title || paper.id;
     titleEl.title = paper.title || paper.id;
 
-    const pdfEngine = ext === 'pdf' ? PdfJsReader.engine() : '';
+    const isPdf = ext === 'pdf';
     const zoomGroup = document.getElementById('readerZoomGroup');
-    zoomGroup.classList.toggle('hidden', pdfEngine === 'native');
-    document.getElementById('btnReaderFind').classList.toggle('hidden', pdfEngine !== 'pdfjs');
+    zoomGroup.classList.toggle('hidden', !isPdf);
+    document.getElementById('btnReaderFind').classList.toggle('hidden', !isPdf);
     this.hidePdfSelectionPopup();
     this.closeReaderFindBar();
     document.getElementById('readerZoomVal').textContent = '100%';
 
     const driveBtn = document.getElementById('btnReaderOpenDrive');
     const cloudId = paper._runtime && paper._runtime.cloudPdfId;
-    if (DriveStorage.isCloudMode() && cloudId) {
+    if (cloudId) {
       driveBtn.href = `https://drive.google.com/file/d/${encodeURIComponent(cloudId)}/view`;
       driveBtn.classList.remove('hidden');
     } else {
       driveBtn.classList.add('hidden');
     }
 
-    const ua = navigator.userAgent || '';
-    const isIpad = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    document.getElementById('readerIpadBar').classList.toggle('hidden', !(isIpad && pdfEngine === 'native'));
-
     const stage = document.getElementById('readerStage');
-    stage.innerHTML = `<div class="reader-state-box">${AppUtils.icon('sync', 'spinning')}<p>Đang tải tệp từ ${DriveStorage.isCloudMode() ? 'Google Drive' : 'thư mục kho'}…</p></div>`;
-    this.setSyncIndicator('Đang tải tệp…', '', true);
+    stage.innerHTML = `<div class="reader-state-box">${AppUtils.icon('sync', 'spinning')}<p>${offlinePdfFile ? 'Đang mở PDF từ bộ đệm máy…' : 'Đang tải tệp từ Google Drive…'}</p></div>`;
+    this.setSyncIndicator(offlinePdfFile ? 'Đang mở đệm…' : 'Đang tải tệp…', '', true);
 
     try {
-      const asset = await DriveStorage.getSafeInlineAsset(paper.pdf_file);
+      const asset = offlinePdfFile
+        ? { file: offlinePdfFile, ext: 'pdf', safeType: 'application/pdf', isInline: true }
+        : await DriveStorage.getSafeInlineAsset(paper.pdf_file);
       if (!this.state.readerOpen || this.state.readerPaperId !== paperId) return;
 
       if (!asset.isInline) {
@@ -267,7 +268,7 @@ Object.assign(App, {
       const blobUrl = URL.createObjectURL(asset.file);
       this.state.readerBlobUrl = blobUrl;
 
-      if (asset.ext === 'pdf' && pdfEngine === 'pdfjs') {
+      if (isPdf) {
         try {
           await PdfJsReader.open(stage, asset.file, {
             title: paper.title || paper.id,
@@ -290,12 +291,10 @@ Object.assign(App, {
           console.warn('PDF.js:', pdfErr);
           const msg = pdfErr && pdfErr.code === 'PDF_PASSWORD'
             ? pdfErr.message
-            : 'Không hiển thị được PDF trong khung đọc' + (pdfErr && pdfErr.message ? ' (' + pdfErr.message + ')' : '') + '. Bấm "Tab mới" để mở bằng trình xem của trình duyệt.';
+            : 'Không hiển thị được PDF trong khung đọc' + (pdfErr && pdfErr.message ? ' (' + pdfErr.message + ')' : '') + '. Bấm "Tab mới" để mở bằng Safari.';
           stage.innerHTML = `<div class="reader-state-box"><p>${AppUtils.escapeHtml(msg)}</p></div>`;
           document.getElementById('readerZoomGroup').classList.add('hidden');
         }
-      } else if (asset.ext === 'pdf') {
-        stage.innerHTML = `<iframe class="reader-iframe" src="${blobUrl}" title="${AppUtils.escapeHtml(paper.title || paper.id)}"></iframe>`;
       } else {
         stage.innerHTML = `<div class="reader-img-scroll"><img id="readerImageEl" class="reader-img" src="${blobUrl}" alt="${AppUtils.escapeHtml(paper.title || paper.id)}" /></div>`;
       }
@@ -478,10 +477,19 @@ Object.assign(App, {
       }
     }, 30000);
 
-    // v6.5.1: giữ chữ đang gõ khi Safari/iPad đưa tab xuống nền hoặc đóng tab
+    // v6.5.1: giữ chữ đang gõ khi Safari/iPad đưa tab xuống nền, và kiểm tra lại hạn phiên khi quay lại PWA
     const flushDraft = () => { try { NoteEditor.writeDraftNow(); } catch {} };
     window.addEventListener('pagehide', flushDraft);
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushDraft(); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        flushDraft();
+      } else if (document.visibilityState === 'visible' && DriveStorage.activeWorkspaceKey) {
+        if (!GDriveCloud.isSignedIn() && !this.state.offlineReadOnly && !this.state.sessionExpired) {
+          this.state.sessionExpired = true;
+        }
+        this.updateSessionBanner();
+      }
+    });
 
     window.addEventListener('online', () => {
       if (this._offlineTimer) { clearTimeout(this._offlineTimer); this._offlineTimer = null; }
@@ -589,20 +597,11 @@ Object.assign(App, {
     const centerX = ((anchorRect.left + anchorRect.right) / 2) - paneRect.left;
     const clampedLeft = Math.max(8, Math.min(Math.max(8, paneRect.width - popW - 8), Math.round(centerX - popW / 2)));
 
-    // Trên cảm ứng Safari iPadOS, thanh Copy/Look Up gốc của hệ điều hành luôn nổi PHÍA TRÊN vùng chọn:
-    // đặt thanh Highlight của app xuống PHÍA DƯỚI vùng chọn (cách 18 px cho mấu kéo xanh) để không đè nhau!
-    const isTouch = (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || PdfJsReader.isTouchMobile();
-    let top;
-    if (isTouch) {
-      top = Math.round(anchorRect.bottom - paneRect.top + 18);
-      if (top + popH > paneRect.height - 10) {
-        top = Math.max(48, Math.round(anchorRect.top - paneRect.top - popH - 52));
-      }
-    } else {
-      top = Math.round(anchorRect.top - paneRect.top - popH - 8);
-      if (top < 46) {
-        top = Math.min(paneRect.height - popH - 8, Math.round(anchorRect.bottom - paneRect.top + 8));
-      }
+    // Trên Safari iPadOS, thanh Copy/Look Up gốc của hệ điều hành luôn nổi PHÍA TRÊN vùng chọn:
+    // luôn đặt thanh Highlight của app xuống PHÍA DƯỚI vùng chọn (cách 18 px cho mấu kéo xanh), chỉ lật lên trên khi sát cạnh dưới.
+    let top = Math.round(anchorRect.bottom - paneRect.top + 18);
+    if (top + popH > paneRect.height - 10) {
+      top = Math.max(48, Math.round(anchorRect.top - paneRect.top - popH - 52));
     }
     popup.style.left = clampedLeft + 'px';
     popup.style.top = Math.max(46, Math.min(Math.max(46, paneRect.height - popH - 8), top)) + 'px';

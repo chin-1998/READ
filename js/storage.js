@@ -272,6 +272,18 @@ const GDriveCloud = {
     return all;
   },
 
+  findChildByName: async function (parentId, name) {
+    const escaped = String(name || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const q = `'${parentId}' in parents and name = '${escaped}' and trashed = false`;
+    const url = 'https://www.googleapis.com/drive/v3/files?' + new URLSearchParams({
+      q,
+      fields: 'files(id,name,mimeType,size,modifiedTime)',
+      pageSize: '2'
+    }).toString();
+    const data = await this.apiJson(url);
+    return (Array.isArray(data.files) && data.files[0]) || null;
+  },
+
   listMyDriveFolders: async function () {
     const q = `mimeType = '${this.FOLDER_MIME}' and 'root' in parents and trashed = false`;
     const url = 'https://www.googleapis.com/drive/v3/files?' + new URLSearchParams({
@@ -450,6 +462,15 @@ const GDriveCloud = {
         return this._cache;
       },
 
+      refreshFile: async function (name) {
+        if (!this._cache) return this.refresh();
+        if (typeof api.findChildByName !== 'function') return this.refresh();
+        const found = await api.findChildByName(this.id, name);
+        if (found) this._upsertCache(found);
+        else this._removeFromCache(name);
+        return found;
+      },
+
       _ensureCache: async function () {
         if (!this._cache) await this.refresh();
         return this._cache;
@@ -491,7 +512,10 @@ const GDriveCloud = {
 
       getFileHandle: async function (name, opts) {
         const c = await this._ensureCache();
-        const found = c.list.find(f => f.name === name && f.mimeType !== api.FOLDER_MIME);
+        const hit = c.map.get(name);
+        const found = (hit && hit.mimeType !== api.FOLDER_MIME)
+          ? hit
+          : c.list.find(f => f.name === name && f.mimeType !== api.FOLDER_MIME);
         if (found) return makeFileHandle(this, found);
         if (opts && opts.create) return makeFileHandle(this, { id: null, name, mimeType: '' });
         const e = new Error('Không tìm thấy tệp: ' + name);
@@ -501,7 +525,7 @@ const GDriveCloud = {
 
       removeEntry: async function (name) {
         const c = await this._ensureCache();
-        const found = c.list.find(f => f.name === name);
+        const found = c.map.get(name) || c.list.find(f => f.name === name);
         if (!found) {
           const e = new Error('Không tìm thấy mục cần xóa: ' + name);
           e.name = 'NotFoundError';
@@ -532,10 +556,14 @@ const GDriveCloud = {
  * ========================================================================== */
 const OfflineCache = {
   DB_NAME: 'ResearchHubOfflineCacheDB',
-  DB_VER: 2,
+  DB_VER: 3,
   SNAP_STORE: 'snapshots',
   NOTE_STORE: 'notes',
   DRAFT_STORE: 'drafts',          // v6.5.1: bản nháp ghi chú chưa lưu lên kho (xóa ngay khi lưu thành công)
+  PDF_STORE: 'pdfs',              // v6.7.2: LRU cache PDF gần đây (tối đa 5 tệp / 80 MB) giúp chuyển bài nhanh trên iPad
+  PDF_MAX_COUNT: 5,
+  PDF_MAX_BYTES: 80 * 1024 * 1024,
+  PDF_SINGLE_MAX_BYTES: 25 * 1024 * 1024,
   PREF_KEY: 'rh_offline_cache',   // 'off' = máy này không lưu bản đệm xem offline
 
   isEnabled: function () {
@@ -561,6 +589,7 @@ const OfflineCache = {
         if (!db.objectStoreNames.contains(this.SNAP_STORE)) db.createObjectStore(this.SNAP_STORE, { keyPath: 'wsKey' });
         if (!db.objectStoreNames.contains(this.NOTE_STORE)) db.createObjectStore(this.NOTE_STORE, { keyPath: 'key' });
         if (!db.objectStoreNames.contains(this.DRAFT_STORE)) db.createObjectStore(this.DRAFT_STORE, { keyPath: 'key' });
+        if (!db.objectStoreNames.contains(this.PDF_STORE)) db.createObjectStore(this.PDF_STORE, { keyPath: 'key' });
       };
       req.onblocked = () => reject(new Error('IndexedDB đang bị một tab khác giữ — đóng các tab Research Hub khác rồi thử lại'));
       req.onsuccess = () => {
@@ -577,9 +606,7 @@ const OfflineCache = {
   saveSnapshot: async function (wsKey, meta) {
     if (!wsKey || !this.isEnabled()) return;
     try {
-      const db = await this._open();
-      await new Promise((resolve, reject) => {
-        const tx = db.transaction(this.SNAP_STORE, 'readwrite');
+      await this._tx(this.SNAP_STORE, 'readwrite', (tx) => {
         tx.objectStore(this.SNAP_STORE).put({
           wsKey,
           name: meta.name || '',
@@ -588,8 +615,6 @@ const OfflineCache = {
           config: meta.config || { schema_version: 2, folders: [], presets: [] },
           papers: meta.papers || []
         });
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
       });
     } catch (err) {
       console.warn('OfflineCache.saveSnapshot:', err);
@@ -599,12 +624,9 @@ const OfflineCache = {
   getSnapshot: async function (wsKey) {
     if (!wsKey) return null;
     try {
-      const db = await this._open();
-      return await new Promise((resolve, reject) => {
-        const tx = db.transaction(this.SNAP_STORE, 'readonly');
+      return await this._tx(this.SNAP_STORE, 'readonly', (tx, set) => {
         const req = tx.objectStore(this.SNAP_STORE).get(wsKey);
-        req.onsuccess = () => resolve(req.result || null);
-        req.onerror = () => reject(req.error);
+        req.onsuccess = () => set(req.result || null);
       });
     } catch {
       return null;
@@ -613,12 +635,9 @@ const OfflineCache = {
 
   listCachedKeys: async function () {
     try {
-      const db = await this._open();
-      return await new Promise((resolve, reject) => {
-        const tx = db.transaction(this.SNAP_STORE, 'readonly');
+      return await this._tx(this.SNAP_STORE, 'readonly', (tx, set) => {
         const req = tx.objectStore(this.SNAP_STORE).getAllKeys();
-        req.onsuccess = () => resolve(new Set(req.result || []));
-        req.onerror = () => reject(req.error);
+        req.onsuccess = () => set(new Set(req.result || []));
       });
     } catch {
       return new Set();
@@ -628,9 +647,7 @@ const OfflineCache = {
   saveNote: async function (wsKey, paperId, text) {
     if (!wsKey || !paperId || !this.isEnabled()) return;
     try {
-      const db = await this._open();
-      await new Promise((resolve, reject) => {
-        const tx = db.transaction(this.NOTE_STORE, 'readwrite');
+      await this._tx(this.NOTE_STORE, 'readwrite', (tx) => {
         tx.objectStore(this.NOTE_STORE).put({
           key: `${wsKey}::${paperId}`,
           wsKey,
@@ -638,8 +655,6 @@ const OfflineCache = {
           text: String(text || ''),
           savedAt: new Date().toISOString()
         });
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
       });
     } catch (err) {
       console.warn('OfflineCache.saveNote:', err);
@@ -649,13 +664,62 @@ const OfflineCache = {
   getNote: async function (wsKey, paperId) {
     if (!wsKey || !paperId) return null;
     try {
-      const db = await this._open();
-      return await new Promise((resolve, reject) => {
-        const tx = db.transaction(this.NOTE_STORE, 'readonly');
+      return await this._tx(this.NOTE_STORE, 'readonly', (tx, set) => {
         const req = tx.objectStore(this.NOTE_STORE).get(`${wsKey}::${paperId}`);
-        req.onsuccess = () => resolve(req.result || null);
-        req.onerror = () => reject(req.error);
+        req.onsuccess = () => set(req.result || null);
       });
+    } catch {
+      return null;
+    }
+  },
+
+  savePdf: async function (wsKey, cacheKey, blob) {
+    if (!wsKey || !cacheKey || !blob || !this.isEnabled()) return;
+    const size = Number(blob.size) || 0;
+    if (!size || size > this.PDF_SINGLE_MAX_BYTES) return;
+    try {
+      const fullKey = `${wsKey}::${cacheKey}`;
+      const pureBlob = new Blob([blob], { type: blob.type || 'application/pdf' });
+      await this._tx(this.PDF_STORE, 'readwrite', (tx) => {
+        const store = tx.objectStore(this.PDF_STORE);
+        store.put({ key: fullKey, wsKey, blob: pureBlob, size, at: Date.now() });
+        const allReq = store.getAll();
+        allReq.onsuccess = () => {
+          const items = (allReq.result || []).sort((a, b) => (b.at || 0) - (a.at || 0));
+          let totalBytes = 0;
+          for (let i = 0; i < items.length; i++) {
+            const it = items[i];
+            const sz = Number(it.size) || (it.blob && it.blob.size) || 0;
+            if (i >= this.PDF_MAX_COUNT || (i > 0 && totalBytes + sz > this.PDF_MAX_BYTES)) {
+              store.delete(it.key);
+            } else {
+              totalBytes += sz;
+            }
+          }
+        };
+      });
+    } catch (err) {
+      console.warn('OfflineCache.savePdf:', err);
+    }
+  },
+
+  getPdf: async function (wsKey, cacheKey) {
+    if (!wsKey || !cacheKey || !this.isEnabled()) return null;
+    try {
+      const fullKey = `${wsKey}::${cacheKey}`;
+      const rec = await this._tx(this.PDF_STORE, 'readonly', (tx, set) => {
+        const req = tx.objectStore(this.PDF_STORE).get(fullKey);
+        req.onsuccess = () => set(req.result || null);
+      });
+      if (!rec || !rec.blob) return null;
+      this._tx(this.PDF_STORE, 'readwrite', (tx) => {
+        const store = tx.objectStore(this.PDF_STORE);
+        const r = store.get(fullKey);
+        r.onsuccess = () => {
+          if (r.result) { r.result.at = Date.now(); store.put(r.result); }
+        };
+      }).catch(() => {});
+      return rec.blob;
     } catch {
       return null;
     }
@@ -720,12 +784,12 @@ const OfflineCache = {
     } catch {}
   },
 
-  /** Xóa bản đệm xem offline (danh mục + ghi chú) của mọi kho; includeDrafts = xóa cả bản nháp chưa lưu */
+  /** Xóa bản đệm xem offline (danh mục + ghi chú + PDF gần đây) của mọi kho; includeDrafts = xóa cả bản nháp chưa lưu */
   clearAll: async function (includeDrafts) {
     // v6.6.1: trang đang đọc dở (mã bài = tác giả + từ khóa tiêu đề) cũng là dấu vết trên máy → dọn cùng
     if (typeof PdfJsReader !== 'undefined') PdfJsReader.clearSavedPages();
     if (typeof DriveStorage !== 'undefined' && DriveStorage._memMetaCache) DriveStorage._memMetaCache.clear();
-    const stores = [this.SNAP_STORE, this.NOTE_STORE].concat(includeDrafts ? [this.DRAFT_STORE] : []);
+    const stores = [this.SNAP_STORE, this.NOTE_STORE, this.PDF_STORE].concat(includeDrafts ? [this.DRAFT_STORE] : []);
     await this._tx(stores, 'readwrite', (tx) => {
       stores.forEach(n => tx.objectStore(n).clear());
     });
@@ -750,197 +814,48 @@ const OfflineCache = {
       }
     }
     try {
-      const db = await this._open();
-      await new Promise((resolve, reject) => {
-        const tx = db.transaction([this.SNAP_STORE, this.NOTE_STORE], 'readwrite');
+      await this._tx([this.SNAP_STORE, this.NOTE_STORE, this.PDF_STORE], 'readwrite', (tx) => {
         tx.objectStore(this.SNAP_STORE).delete(wsKey);
-        const noteStore = tx.objectStore(this.NOTE_STORE);
-        const curReq = noteStore.openCursor();
-        curReq.onsuccess = () => {
-          const cur = curReq.result;
-          if (cur) {
-            if (cur.value && cur.value.wsKey === wsKey) cur.delete();
-            cur.continue();
-          }
-        };
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
+        for (const storeName of [this.NOTE_STORE, this.PDF_STORE]) {
+          const curReq = tx.objectStore(storeName).openCursor();
+          curReq.onsuccess = () => {
+            const cur = curReq.result;
+            if (cur) {
+              if (cur.value && cur.value.wsKey === wsKey) cur.delete();
+              cur.continue();
+            }
+          };
+        }
       });
     } catch {}
   }
 };
 
 /* ==========================================================================
- * MODULE 3: DriveStorage — File System Access API + Google Drive Cloud BYOS,
+ * MODULE 3: DriveStorage — Google Drive Cloud BYOS thuần iPad,
  *           Quản lý config.json (folders), Ghi nguyên tử, Xóa an toàn
  * ========================================================================== */
 const DriveStorage = {
   rootHandle: null,
-  mode: 'local', // 'local' | 'gdrive'
+  mode: 'gdrive',
   activeWorkspaceKey: null,
   _memMetaCache: new Map(), // bộ nhớ tạm theo phiên: wsKey::name -> { sig, meta }
   SUBDIRS: ['_system', 'papers', 'meta', 'notes', 'figures', 'backups', '_trash'],
 
   isCloudMode: function () {
-    return this.mode === 'gdrive';
+    return true;
   },
 
-  IDB_NAME: 'ResearchHubHandleDB',
-  IDB_STORE: 'handles',
-  IDB_LEGACY_KEY: 'rootDirectory',
-  IDB_WS_LIST_KEY: 'workspaces',
-
-  isSupported: function () {
-    return typeof window.showDirectoryPicker === 'function';
-  },
-
-  /** Chỉ cho phép nhánh thư mục cục bộ trên máy tính localhost (hoặc kho giả lập kiểm thử); ẩn hoàn toàn trên iPad & GitHub Pages */
-  isLocalAllowed: function () {
-    if (!this.isSupported()) return false;
-    if (typeof window !== 'undefined' && window.__mockRoot) return true;
-    const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
-    const isTouch = /iPad|iPhone|iPod|Android/.test(ua) ||
-      (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    if (isTouch) return false;
-    const host = (typeof location !== 'undefined' && location.hostname) || '';
-    return host === 'localhost' || host === '127.0.0.1';
-  },
-
-  _idbPromise: null,
-
-  _openIDB: function () {
-    if (this._idbPromise) return this._idbPromise;
-    this._idbPromise = new Promise((resolve, reject) => {
-      const req = indexedDB.open(this.IDB_NAME, 1);
-      req.onupgradeneeded = () => {
-        if (!req.result.objectStoreNames.contains(this.IDB_STORE)) {
-          req.result.createObjectStore(this.IDB_STORE);
-        }
-      };
-      req.onsuccess = () => {
-        const db = req.result;
-        db.onversionchange = () => { db.close(); this._idbPromise = null; };
-        db.onclose = () => { this._idbPromise = null; };
-        resolve(db);
-      };
-      req.onerror = () => reject(req.error);
-    }).catch((err) => { this._idbPromise = null; throw err; });
-    return this._idbPromise;
-  },
-
-  _idbGet: async function (key) {
-    try {
-      const db = await this._openIDB();
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction(this.IDB_STORE, 'readonly');
-        const req = tx.objectStore(this.IDB_STORE).get(key);
-        req.onsuccess = () => resolve(req.result || null);
-        req.onerror = () => reject(req.error);
-      });
-    } catch {
-      return null;
-    }
-  },
-
-  _idbPut: async function (key, value) {
-    const db = await this._openIDB();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(this.IDB_STORE, 'readwrite');
-      tx.objectStore(this.IDB_STORE).put(value, key);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  },
-
-  /** Lấy danh sách các kho gốc đã lưu (cả kho cục bộ trên PC và kho Google Drive Cloud) */
+  /** Lấy danh sách các kho Google Drive Cloud đã lưu */
   getSavedWorkspaces: async function () {
-    let localList = [];
-    if (this.isLocalAllowed()) {
-      localList = await this._idbGet(this.IDB_WS_LIST_KEY);
-      if (!Array.isArray(localList)) {
-        localList = [];
-        const legacyHandle = await this._idbGet(this.IDB_LEGACY_KEY);
-        if (legacyHandle) {
-          localList.push({
-            key: 'ws_legacy_' + Date.now(),
-            kind: 'local',
-            name: legacyHandle.name || 'Research_Hub',
-            handle: legacyHandle,
-            lastOpened: new Date().toISOString()
-          });
-          await this._idbPut(this.IDB_WS_LIST_KEY, localList);
-        }
-      }
-      // v6.6.2: tự dọn bản ghi không có thư mục cục bộ hoặc kho Google Drive bị ghi lẫn vào danh sách kho PC (bản cũ)
-      const cleaned = localList.filter(w => w && w.handle && !String(w.key || '').startsWith('gdrive_'));
-      if (cleaned.length !== localList.length) {
-        await this._idbPut(this.IDB_WS_LIST_KEY, cleaned);
-      }
-      localList = cleaned.map(w => ({ ...w, kind: 'local' }));
-    }
-    const cloudList = GDriveCloud.getSavedCloudWorkspaces().map(w => ({ ...w, kind: 'gdrive' }));
-    return [...localList, ...cloudList].sort((a, b) => (b.lastOpened || '').localeCompare(a.lastOpened || ''));
-  },
-
-  _registerWorkspaceHandle: async function (handle) {
-    // v6.6.2: chỉ làm việc trên danh sách kho PC (trước đây ghi cả danh sách gộp PC + Drive → kho Drive hiện thành dòng "PC" trùng)
-    await this.getSavedWorkspaces();   // chuyển kho từ bản rất cũ (khóa rootDirectory) và dọn bản ghi thừa trước
-    const raw = await this._idbGet(this.IDB_WS_LIST_KEY);
-    const list = Array.isArray(raw)
-      ? raw.filter(w => w && w.handle && !String(w.key || '').startsWith('gdrive_'))
-      : [];
-    let existing = null;
-    for (const item of list) {
-      try {
-        if (item.handle && await item.handle.isSameEntry(handle)) {
-          existing = item;
-          break;
-        }
-      } catch {}
-    }
-    const now = new Date().toISOString();
-    if (existing) {
-      existing.name = handle.name;
-      existing.handle = handle;
-      existing.kind = 'local';
-      existing.lastOpened = now;
-    } else {
-      existing = {
-        key: 'ws_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-        kind: 'local',
-        name: handle.name,
-        handle: handle,
-        lastOpened: now
-      };
-      list.unshift(existing);
-    }
-    await this._idbPut(this.IDB_WS_LIST_KEY, list);
-    await this._idbPut(this.IDB_LEGACY_KEY, handle);
-    return existing;
+    return GDriveCloud.getSavedCloudWorkspaces()
+      .map(w => ({ ...w, kind: 'gdrive' }))
+      .sort((a, b) => (b.lastOpened || '').localeCompare(a.lastOpened || ''));
   },
 
   removeSavedWorkspace: async function (wsKey) {
-    if (String(wsKey).startsWith('gdrive_')) {
-      GDriveCloud.removeCloudWorkspace(wsKey);
-      return this.getSavedWorkspaces();
-    }
-    const localOnly = (await this._idbGet(this.IDB_WS_LIST_KEY)) || [];
-    const filtered = localOnly.filter(w => w.key !== wsKey);
-    await this._idbPut(this.IDB_WS_LIST_KEY, filtered);
+    GDriveCloud.removeCloudWorkspace(wsKey);
     return this.getSavedWorkspaces();
-  },
-
-  connectNewDirectory: async function () {
-    const handle = await window.showDirectoryPicker({
-      id: 'research-hub-workspace',
-      mode: 'readwrite'
-    });
-    this.mode = 'local';
-    this.rootHandle = handle;
-    await this.ensureStructure();
-    const entry = await this._registerWorkspaceHandle(handle);
-    this.activeWorkspaceKey = entry.key;
-    return { ...entry, kind: 'local' };
   },
 
   connectCloudFolder: async function (folderId, folderName) {
@@ -961,26 +876,7 @@ const DriveStorage = {
     const list = await this.getSavedWorkspaces();
     const target = list.find(w => w.key === wsKey);
     if (!target) throw new Error('Không tìm thấy thông tin kho đã lưu.');
-
-    if (target.kind === 'gdrive') {
-      return this.connectCloudFolder(target.folderId, target.name);
-    }
-
-    if (!target.handle) throw new Error('Không tìm thấy quyền thư mục cục bộ đã lưu.');
-    let perm = await target.handle.queryPermission({ mode: 'readwrite' });
-    if (perm !== 'granted') {
-      perm = await target.handle.requestPermission({ mode: 'readwrite' });
-    }
-    if (perm !== 'granted') {
-      throw new Error('Bạn chưa cấp quyền đọc/ghi cho thư mục "' + target.name + '".');
-    }
-
-    this.mode = 'local';
-    this.rootHandle = target.handle;
-    await this.ensureStructure();
-    const entry = await this._registerWorkspaceHandle(target.handle);
-    this.activeWorkspaceKey = entry.key;
-    return { ...entry, kind: 'local' };
+    return this.connectCloudFolder(target.folderId, target.name);
   },
 
   ensureStructure: async function () {
@@ -1020,7 +916,7 @@ const DriveStorage = {
 
   saveConfig: async function (configObj, forceOverwrite) {
     const sysDir = await this.rootHandle.getDirectoryHandle('_system');
-    if (sysDir.isCloud) await sysDir.refresh();
+    if (sysDir.refreshFile) await sysDir.refreshFile('config.json');
     const expectedRev = typeof configObj.revision === 'number' ? configObj.revision : 0;
 
     // Khóa lạc quan: chặn ghi đè nếu máy khác vừa sửa thư mục hoặc bộ cột trên Google Drive
@@ -1053,29 +949,10 @@ const DriveStorage = {
 
   writeTextAtomic: async function (dirHandle, filename, content, validateJson) {
     if (validateJson) JSON.parse(content);
-
-    // Ở chế độ Google Drive Cloud, API upload/PATCH đã là thao tác nguyên tử phía máy chủ — bỏ bước tạo .tmp để nhanh gấp 3 lần
-    if (dirHandle && dirHandle.isCloud) {
-      const targetHandle = await dirHandle.getFileHandle(filename, { create: true });
-      const targetWritable = await targetHandle.createWritable();
-      await targetWritable.write(content);
-      await targetWritable.close();
-      return;
-    }
-
-    const tmpName = filename + '.tmp';
-
-    const tmpHandle = await dirHandle.getFileHandle(tmpName, { create: true });
-    const tmpWritable = await tmpHandle.createWritable();
-    await tmpWritable.write(content);
-    await tmpWritable.close();
-
     const targetHandle = await dirHandle.getFileHandle(filename, { create: true });
     const targetWritable = await targetHandle.createWritable();
     await targetWritable.write(content);
     await targetWritable.close();
-
-    try { await dirHandle.removeEntry(tmpName); } catch {}
   },
 
   appendSyncLog: async function (eventType, targetId) {
@@ -1243,13 +1120,8 @@ const DriveStorage = {
       }
     }
 
-    // Không ghi _system/index_cache.json khi chỉ đọc để tránh 3 máy tranh ghi trên Google Drive
+    // Không ghi _system/index_cache.json khi chỉ đọc để tránh các thiết bị tranh ghi trên Google Drive
     return { config, papers, conflicts };
-  },
-
-  /** Giữ hàm rỗng để tương thích ngược nếu nơi khác còn gọi */
-  _rebuildIndexCache: async function () {
-    return;
   },
 
   addNewPaper: async function (payload) {
@@ -1335,10 +1207,10 @@ const DriveStorage = {
     return metaObj;
   },
 
-  savePaperMeta: async function (paperObj, newPdfFile, forceOverwrite) {
+  savePaperMeta: async function (paperObj, newPdfFile, forceOverwrite, opts) {
     const metaDir = await this.rootHandle.getDirectoryHandle('meta');
-    if (metaDir.isCloud) await metaDir.refresh();
     const filename = paperObj.id + '.json';
+    if (metaDir.refreshFile) await metaDir.refreshFile(filename);
     const expectedRev = paperObj.sync ? (paperObj.sync.revision || 0) : 0;
 
     if (!forceOverwrite) {
@@ -1388,7 +1260,7 @@ const DriveStorage = {
     toSave.sync.meta_hash = await this._computeMetaHash(toSave);
 
     await this.writeTextAtomic(metaDir, filename, JSON.stringify(toSave, null, 2), true);
-    await this.appendSyncLog('UPDATE_META', toSave.id);
+    if (!(opts && opts.skipSyncLog)) await this.appendSyncLog('UPDATE_META', toSave.id);
 
     let cloudMetaSig = '';
     if (metaDir.isCloud && metaDir._cache && metaDir._cache.map) {
@@ -1407,13 +1279,15 @@ const DriveStorage = {
     return toSave;
   },
 
-  /** Lưu file ghi chú Markdown có kiểm tra xung đột đĩa (Obsidian / máy tính khác) */
+  /** Lưu file ghi chú Markdown có kiểm tra xung đột trên Google Drive */
   savePaperNote: async function (paperObj, newNoteText, expectedDiskNoteHash, forceOverwrite) {
     const notesDir = await this.rootHandle.getDirectoryHandle('notes');
     const metaDir = await this.rootHandle.getDirectoryHandle('meta');
-    if (notesDir.isCloud) await Promise.all([notesDir.refresh(), metaDir.refresh()]);
     const noteFileName = paperObj.id + '.md';
     const metaFileName = paperObj.id + '.json';
+    if (notesDir.refreshFile && metaDir.refreshFile) {
+      await Promise.all([notesDir.refreshFile(noteFileName), metaDir.refreshFile(metaFileName)]);
+    }
     const expectedRev = paperObj.sync ? (paperObj.sync.revision || 0) : 0;
 
     // 1. Kiểm tra file .md trên đĩa có bị sửa từ ngoài app hoặc máy khác không
@@ -1494,20 +1368,14 @@ const DriveStorage = {
     const papersDir = await this.rootHandle.getDirectoryHandle('papers');
     const figuresDir = await this.rootHandle.getDirectoryHandle('figures');
 
-    const copyFileIfExists = async (srcDir, filename, destDir) => {
-      if (!filename) return;
+    const moveFileIfExists = async (srcDir, filename, destDir) => {
+      if (!filename || !destDir || !destDir.id) return;
       try {
         const srcFh = await srcDir.getFileHandle(filename);
-        if (srcDir.isCloud && srcFh.id && destDir.id) {
+        if (srcFh.id) {
           await GDriveCloud.moveFile(srcFh.id, srcDir.id, destDir.id);
           srcDir._removeFromCache(filename);
-          return;
         }
-        const file = await srcFh.getFile();
-        const dstFh = await destDir.getFileHandle(filename, { create: true });
-        const w = await dstFh.createWritable();
-        await w.write(file);
-        await w.close();
       } catch {}
     };
 
@@ -1520,16 +1388,16 @@ const DriveStorage = {
       const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '_').slice(0, 15); // VD: 20261125_143005
       const itemTrashDir = await trashRoot.getDirectoryHandle(`${stamp}_${id}`, { create: true });
 
-      await copyFileIfExists(metaDir, metaFileName, itemTrashDir);
-      await copyFileIfExists(notesDir, noteFileName, itemTrashDir);
-      await copyFileIfExists(papersDir, pdfFileName, itemTrashDir);
+      await moveFileIfExists(metaDir, metaFileName, itemTrashDir);
+      await moveFileIfExists(notesDir, noteFileName, itemTrashDir);
+      await moveFileIfExists(papersDir, pdfFileName, itemTrashDir);
 
-      // Sao chép thư mục ảnh figures/[id]/ nếu có
+      // Di chuyển thư mục ảnh figures/[id]/ nếu có
       try {
         const srcFigSub = await figuresDir.getDirectoryHandle(id);
         const dstFigSub = await itemTrashDir.getDirectoryHandle('figures', { create: true });
         for await (const [fname, fhandle] of srcFigSub.entries()) {
-          if (fhandle.kind === 'file') await copyFileIfExists(srcFigSub, fname, dstFigSub);
+          if (fhandle.kind === 'file') await moveFileIfExists(srcFigSub, fname, dstFigSub);
         }
       } catch {}
     }
@@ -1665,7 +1533,47 @@ const DriveStorage = {
     const fileName = pdfRelPath.replace(/^papers\//, '');
     const papersDir = await this.rootHandle.getDirectoryHandle('papers');
     const fh = await papersDir.getFileHandle(fileName);
-    return fh.getFile();
+    const isPdf = AppUtils.getFileExt(fileName) === 'pdf';
+    const wsKey = this.activeWorkspaceKey;
+    const cacheKey = (isPdf && wsKey && fh.id) ? `${fh.id}|${fh.modifiedTime || fh.size || ''}` : '';
+    if (cacheKey && OfflineCache.isEnabled()) {
+      const cached = await OfflineCache.getPdf(wsKey, cacheKey);
+      if (cached) {
+        return new File([cached], fileName, { type: 'application/pdf' });
+      }
+    }
+    const file = await fh.getFile();
+    if (cacheKey && OfflineCache.isEnabled()) {
+      OfflineCache.savePdf(wsKey, cacheKey, file).catch(() => {});
+    }
+    return file;
+  },
+
+  getCachedPdfFile: async function (paperObj) {
+    if (!paperObj || !paperObj.pdf_file) return null;
+    const wsKey = this.activeWorkspaceKey;
+    const cloudId = paperObj._runtime && paperObj._runtime.cloudPdfId;
+    if (!wsKey || !cloudId || !OfflineCache.isEnabled()) return null;
+    try {
+      const prefix = `${wsKey}::${cloudId}|`;
+      const hit = await OfflineCache._tx(OfflineCache.PDF_STORE, 'readonly', (tx, set) => {
+        const curReq = tx.objectStore(OfflineCache.PDF_STORE).openCursor();
+        curReq.onsuccess = () => {
+          const cur = curReq.result;
+          if (!cur) { set(null); return; }
+          if (String(cur.key || '').startsWith(prefix) && cur.value && cur.value.blob) {
+            set(cur.value.blob);
+          } else {
+            cur.continue();
+          }
+        };
+      });
+      if (!hit) return null;
+      const fileName = paperObj.pdf_file.replace(/^papers\//, '');
+      return new File([hit], fileName, { type: 'application/pdf' });
+    } catch {
+      return null;
+    }
   },
 
   getCloudPdfViewUrl: async function (pdfRelPath) {
